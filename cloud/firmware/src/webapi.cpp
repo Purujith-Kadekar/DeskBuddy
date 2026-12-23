@@ -30,6 +30,7 @@
 #include "pomodoro.h"
 #include "display.h"
 #include "cloudsync.h"
+#include "notes.h"
 
 static WebServer httpServer(80);
 
@@ -103,12 +104,12 @@ static void handleStatus() {
   }
   addPomo(s);
   {                                   // cloud sync (v3.20)
-    char cb[160];
+    char cb[220];
     uint32_t ago = cloudLastOkMs() ? (millis() - cloudLastOkMs()) / 1000UL : 0xFFFFFFFFUL;
     snprintf(cb, sizeof(cb),
-      ",\"cloud\":{\"state\":\"%s\",\"rev\":%lu,\"queued\":%d,\"lastOkS\":%lu}",
+      ",\"cloud\":{\"state\":\"%s\",\"rev\":%lu,\"queued\":%d,\"lastOkS\":%lu,\"alarmsTotal\":%d,\"tasksTotal\":%d}",
       cloudStateName(), (unsigned long)cloudRev(), cloudQueuedOps(),
-      (unsigned long)(ago == 0xFFFFFFFFUL ? 0 : ago));
+      (unsigned long)(ago == 0xFFFFFFFFUL ? 0 : ago), cloudTotalAlarms(), cloudTotalTasks());
     s += cb;
   }
   {
@@ -205,8 +206,13 @@ static const char* kindToStr(uint8_t k) {
 }
 
 static String alarmJson(int i, const Alarm& a) {
-  char b[420];
+  char b[520];
   char date[24] = "";
+  char from[16] = "", until[16] = "";
+  if (a.fromYear) snprintf(from, sizeof(from), "%04u-%02u-%02u",
+                           (unsigned)a.fromYear, (unsigned)a.fromMonth, (unsigned)a.fromDay);
+  if (a.toYear)   snprintf(until, sizeof(until), "%04u-%02u-%02u",
+                           (unsigned)a.toYear, (unsigned)a.toMonth, (unsigned)a.toDay);
   if (a.kind == AK_ONCE || a.kind == AK_COUNTDOWN)
     snprintf(date, sizeof(date), "%04u-%02u-%02u",
              (unsigned)a.year, (unsigned)a.month, (unsigned)a.day);
@@ -216,10 +222,11 @@ static String alarmJson(int i, const Alarm& a) {
   snprintf(b, sizeof(b),
     "{\"id\":\"%s\",\"enabled\":%s,\"type\":\"%s\",\"kind\":\"%s\",\"time\":\"%02u:%02u\","
     "\"date\":\"%s\",\"weekdays\":%u,\"melody\":%u,\"label\":\"%s\","
+    "\"from\":\"%s\",\"until\":\"%s\","
     "\"in\":\"%s\",\"ts\":%lu,\"expired\":%s}",
     a.id, a.enabled ? "true" : "false", a.type == AT_REMINDER ? "reminder" : "alarm", kindToStr(a.kind),
     (unsigned)a.hour, (unsigned)a.minute, date,
-    (unsigned)a.weekdays, (unsigned)a.melody, a.label,
+    (unsigned)a.weekdays, (unsigned)a.melody, a.label, from, until,
     a.enabled ? alarmNextIn(i).c_str() : "-",
     has ? (unsigned long)ts : 0UL,
     expired ? "true" : "false");
@@ -257,6 +264,9 @@ bool parseAlarmBody(const String& body, Alarm& a, String& idOut) {
   jInt(body, "weekdays", weekdays);
   jInt(body, "minutes", minutes);
   jBool(body, "enabled", enabled);
+  String fromS, untilS;                      // v3.23: optional daily/weekly window
+  bool hasFromKey = jStr(body, "from", fromS);
+  bool hasUntilKey = jStr(body, "until", untilS);
   // legacy numeric id (pre v3.20 web UI cache): still accepted, resolved to
   // the entry at that index so an old tab keeps working after the OTA
   if (!id.length()) { jInt(body, "id", idNum); if (idNum >= 0 && idNum < alarmsCount()) id = alarmGet((int)idNum).id; }
@@ -318,6 +328,34 @@ bool parseAlarmBody(const String& body, Alarm& a, String& idOut) {
   } else if (a.kind == AK_WEEKLY) {
     if (a.weekdays == 0) return false;
   }
+  if (a.kind == AK_DAILY || a.kind == AK_WEEKLY) {
+    // the window: a body that has no "from"/"until" key at all (older web UI,
+    // USB command) leaves an existing entry's window untouched; an empty
+    // string clears it
+    Alarm cur; memset(&cur, 0, sizeof(cur));
+    if (existing >= 0) cur = alarmGet(existing);
+    if (hasFromKey) {
+      if (fromS.length()) {
+        uint16_t y; uint8_t mo, da;
+        if (!parseDateStr(fromS, y, mo, da) || !validDate(y, mo, da)) return false;
+        a.fromYear = y; a.fromMonth = mo; a.fromDay = da;
+      }
+    } else if (cur.kind == a.kind || cur.kind == AK_DAILY || cur.kind == AK_WEEKLY) {
+      a.fromYear = cur.fromYear; a.fromMonth = cur.fromMonth; a.fromDay = cur.fromDay;
+    }
+    if (hasUntilKey) {
+      if (untilS.length()) {
+        uint16_t y; uint8_t mo, da;
+        if (!parseDateStr(untilS, y, mo, da) || !validDate(y, mo, da)) return false;
+        a.toYear = y; a.toMonth = mo; a.toDay = da;
+      }
+    } else if (cur.kind == a.kind || cur.kind == AK_DAILY || cur.kind == AK_WEEKLY) {
+      a.toYear = cur.toYear; a.toMonth = cur.toMonth; a.toDay = cur.toDay;
+    }
+    if (a.fromYear && a.toYear &&
+        ((uint32_t)a.toYear * 10000UL + a.toMonth * 100UL + a.toDay) <
+        ((uint32_t)a.fromYear * 10000UL + a.fromMonth * 100UL + a.fromDay)) return false;
+  }
   return true;
 }
 
@@ -335,6 +373,9 @@ static void handleAlarmPost() {
     cloudQueueAlarmPut(a);
     sendJson(200, alarmJson(idx, a));
   } else {
+    // v3.26: with the cloud on, the buddy only holds the NEXT alarms - the cloud keeps the rest -
+    // so a full list makes room by letting go of the one that rings farthest away
+    if (alarmsCount() >= MAX_ALARMS && cloudState() != CL_OFF) alarmEvictOne();
     if (alarmsCount() >= MAX_ALARMS) {
       sendJson(400, "{\"ok\":false,\"error\":\"alarm list full\"}");
       return;
@@ -503,6 +544,7 @@ static void handleTaskPost() {
     cloudQueueTaskPut(t);
     sendJson(200, taskJson(idx, t));
   } else {
+    if (tasksCount() >= MAX_TASKS && cloudState() != CL_OFF) taskEvictOne();
     if (tasksCount() >= MAX_TASKS) {
       sendJson(400, "{\"ok\":false,\"error\":\"task list full\"}");
       return;
@@ -586,16 +628,10 @@ static void handleFace() {
     app.faceVariant = (uint8_t)(variant < 0 ? 0 : (variant % VARIANT_COUNT));
     app.packOv = (int8_t)((pack >= 0 && pack < PK_COUNT) ? pack : -1);
     app.moodOv = (int8_t)((mood >= 0 && mood < MD_COUNT) ? mood : -1);
-    // the face is three parts: the EYES (the expression), the MOUTH and
-    // the HANDS.  The flash holds how each part behaves; the host sends
-    // the combination.
-    String hands, mouth;
-    jStr(body, "hands", hands);
+    // the face is the EYES (expression) + MOUTH. Hand poses were removed
+    // by user request; any "hands" field in the request is ignored.
+    String mouth;
     jStr(body, "mouth", mouth);
-    if (hands.length()) {
-      int h = handIndexByName(hands.c_str());
-      if (h < HP_COUNT) app.handPose = (uint8_t)h;
-    }
     if (mouth.length()) {
       int m = mouthIndexByName(mouth.c_str());
       app.mouthOv = (int8_t)(m >= 0 ? m : -1);
@@ -725,6 +761,78 @@ static void handleFaceJs() {
   httpServer.send_P(200, PSTR("application/javascript; charset=utf-8"), FACE_JS);
 }
 
+// ---------------- notes API (v3.25: the notes live in the CLOUD) ----------------
+// The page on the buddy talks to these routes; the buddy forwards them to Mnemosyne
+// (/api/notes, one Firestore document per note) and stores nothing itself. A note made
+// on the Mnemosyne web app while the buddy was off is simply there the next time you open it.
+
+#define NOTE_DEVICE_MAX_CHARS 12000      // the buddy shows / edits at most this much of one note
+
+static void sendNoteErr(int code, const char* msg) {
+  sendJson(code, String("{\"ok\":false,\"error\":\"") + msg + "\"}");
+}
+
+static bool noteIdSafe(const String& id) {              // "N...", "al-..." or "tk-..." only
+  if (id.length() < 3 || id.length() > 19) return false;
+  for (size_t i = 0; i < id.length(); i++) {
+    char c = id[i];
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-')) return false;
+  }
+  return true;
+}
+
+static String urlEnc(const String& in) {
+  String o;
+  for (size_t i = 0; i < in.length(); i++) {
+    unsigned char c = (unsigned char)in[i];
+    if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_' || c == '.') o += (char)c;
+    else { char b[4]; snprintf(b, sizeof(b), "%%%02X", c); o += b; }
+  }
+  return o;
+}
+
+// forward one request to the cloud and hand its JSON answer straight back to the page
+static void proxyNotes(const char* method, const String& query, const String* body) {
+  String out;
+  int code = cloudNotesRequest(method, query, body, out);
+  switch (code) {
+    case -10: sendNoteErr(503, "notes live in the cloud: set CLOUD_BASE_URL in wifi_credentials.h"); return;
+    case -11: sendNoteErr(503, "no WiFi - the notes live in the cloud, the buddy needs the internet to show them"); return;
+    case -12: sendNoteErr(503, "the buddy is busy syncing - try again in a moment"); return;
+    case -13: sendNoteErr(502, "this note is too big for the buddy - open it in the Mnemosyne web app"); return;
+    default: break;
+  }
+  if (code <= 0) { sendNoteErr(502, "could not reach the cloud"); return; }
+  if (out.length() == 0 || out[0] != '{') { sendNoteErr(code >= 400 ? code : 502, "unexpected answer from the cloud"); return; }
+  sendJson(code, out);
+}
+
+static void handleNotesGet() {
+  String q = httpServer.hasArg("q") ? httpServer.arg("q") : String("");
+  q.trim();
+  proxyNotes("GET", q.length() ? String("?q=") + urlEnc(q) : String(""), nullptr);
+}
+
+static void handleNoteGet() {
+  String id = httpServer.hasArg("id") ? httpServer.arg("id") : String("");
+  if (!noteIdSafe(id)) { sendNoteErr(400, "bad note id"); return; }
+  proxyNotes("GET", "?id=" + id + "&max=" + String(NOTE_DEVICE_MAX_CHARS), nullptr);
+}
+
+static void handleNotePost() {
+  const String& raw = httpServer.arg("plain");
+  if (raw.length() > (size_t)NOTE_DEVICE_MAX_CHARS * 3 + 600) { sendNoteErr(413, "note is too long for the buddy"); return; }
+  String id;
+  if (jStr(raw, "id", id) && id.length() && !noteIdSafe(id)) { sendNoteErr(400, "bad note id"); return; }
+  proxyNotes("POST", "", &raw);                            // forwarded unchanged (it is already JSON)
+}
+
+static void handleNoteDelete() {
+  String id = httpServer.hasArg("id") ? httpServer.arg("id") : String("");
+  if (!noteIdSafe(id)) { sendNoteErr(400, "bad note id"); return; }
+  proxyNotes("DELETE", "?id=" + id, nullptr);
+}
+
 static void handleNotFound() {
   httpServer.sendHeader("Location", "/");
   httpServer.send(302, "text/plain", "");
@@ -746,6 +854,10 @@ void webBegin() {
   httpServer.on("/api/tasks", HTTP_GET, handleTasksGet);
   httpServer.on("/api/tasks", HTTP_POST, handleTaskPost);
   httpServer.on("/api/tasks", HTTP_DELETE, handleTaskDelete);
+  httpServer.on("/api/notes", HTTP_GET, handleNotesGet);
+  httpServer.on("/api/note", HTTP_GET, handleNoteGet);
+  httpServer.on("/api/note", HTTP_POST, handleNotePost);
+  httpServer.on("/api/note", HTTP_DELETE, handleNoteDelete);
   httpServer.on("/api/pomodoro", HTTP_POST, handlePomodoro);
   httpServer.on("/api/face", HTTP_POST, handleFace);
   httpServer.on("/api/settings", HTTP_GET, handleSettingsGet);

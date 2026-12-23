@@ -15,7 +15,7 @@ void settingsBegin() {
   settings.useF = false;
   settings.widgets = 0x1F;
   settings.wxLat = 0; settings.wxLon = 0; settings.wxName[0] = 0;
-  settings.pack = 0;
+  settings.pack = 6;                         // 6 = the HUMAN face (v3.24); 0..5 are the classic eye styles
   settings.mood = 0;
   settings.dnd = false;                     // off by default: 8 PM - 6 AM
   settings.dndStart = 20 * 60;
@@ -82,7 +82,20 @@ void settingsBegin() {
 
   if (settings.volume > 10) settings.volume = 10;
   if ((settings.widgets & 0x1F) == 0) settings.widgets = 0x1F;       // at least one widget
-  if (settings.pack >= 6) settings.pack = 0;
+  if (settings.pack >= 7) settings.pack = 6;
+  {
+    // v3.24: the new human face becomes the default ONCE; afterwards the choice
+    // in the menu / web app is yours again (the classic styles are still there)
+    Preferences w;
+    if (w.begin("buddy", false)) {
+      if (!w.getBool("face2", false)) {
+        settings.pack = 6;
+        w.putUChar("pack", 6);
+        w.putBool("face2", true);
+      }
+      w.end();
+    }
+  }
   if (settings.mood >= 7) settings.mood = 0;
   if (settings.brightness < 40) settings.brightness = 40;
   if (settings.dndStart > 1439) settings.dndStart = 20 * 60;

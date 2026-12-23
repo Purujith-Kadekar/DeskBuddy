@@ -9,13 +9,22 @@
 #define EYE_K 125.0f      // spring stiffness
 #define EYE_D 13.8f       // damping (slightly under-damped = lively overshoot)
 
-static const float NEUTRAL[EYE_NP] = { 24, 30, .45f, 22, 0, 0, 0, 0, 0, .5f };
+static const float NEUTRAL[EYE_NP] = { 24, 30, .45f, 22, 0, 0, 0, 0, 0, .5f,  .58f, 0, 0, 0, 1.5f };
+// human mouth neutral: half width, open, left/right corner lift, upper-lip bulge, y, x skew, teeth, tongue, tilt, wave
+static const float MNEUTRAL[MP_N] = { 7, 0, 1.2f, 1.2f, 0, 0, 0, 0, 0, 0, 0 };
+
+// how quickly each channel chases its target: the brows lead, the lids follow,
+// the iris and the mouth lag a little - that cascade is what makes a change of
+// emotion look felt instead of switched
+static const float CH_K[EYE_NP] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  0.85f, 1.45f, 1.45f, 1.45f, 1.2f };
+static const float MP_K[MP_N]   = { 0.8f, 0.7f, 0.75f, 0.75f, 0.8f, 0.7f, 0.7f, 0.9f, 0.9f, 0.45f, 1.0f };
 
 void rigInit(FaceRig& r) {
   r = FaceRig();
   r.squash.x = 1.0f;
   r.glasses.x = 0.0f;
   r.mouthS.x = 1.0f;
+  for (int i = 0; i < MP_N; i++) { r.mcur[i] = r.mtgt[i] = MNEUTRAL[i]; r.mvel[i] = 0; }
   for (int e = 0; e < 2; e++)
     for (int p = 0; p < EYE_NP; p++) {
       r.cur[e][p] = r.tgt[e][p] = NEUTRAL[p];
@@ -60,11 +69,20 @@ void rigTick(FaceRig& r, float dt) {
     for (int p = 0; p < EYE_NP; p++) {
       float target = r.tgt[e][p];
       if (swapping && p == P_H) target = 2.0f;
-      float a = (target - r.cur[e][p]) * k - r.vel[e][p] * d;
+      const float ck = CH_K[p];
+      float a = (target - r.cur[e][p]) * k * ck * ck - r.vel[e][p] * d * ck;
       r.vel[e][p] += a * dt;
       r.cur[e][p] += r.vel[e][p] * dt;
     }
   if (swapping && r.cur[0][P_H] < 6.0f) r.glyph = r.glyphT;
+
+  // human mouth / tilt springs
+  for (int i = 0; i < MP_N; i++) {
+    const float mk = MP_K[i];
+    float a = (r.mtgt[i] - r.mcur[i]) * k * mk * mk - r.mvel[i] * d * mk;
+    r.mvel[i] += a * dt;
+    r.mcur[i] += r.mvel[i] * dt;
+  }
 
   // gaze springs (softer than the eyes)
   float lk = 120.0f * tp * tp, ld = 15.0f * tp;

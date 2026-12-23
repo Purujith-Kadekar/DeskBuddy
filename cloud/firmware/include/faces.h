@@ -17,7 +17,7 @@
 
 // eye "packs": the shape language of the eyes
 enum EyePack : uint8_t {
-  PK_BOXY = 0, PK_ORB, PK_MORPH, PK_PIXEL, PK_SLEEK, PK_CAT, PK_COUNT
+  PK_BOXY = 0, PK_ORB, PK_MORPH, PK_PIXEL, PK_SLEEK, PK_CAT, PK_HUMAN, PK_COUNT
 };
 
 // personalities
@@ -28,7 +28,7 @@ enum Mood : uint8_t {
 
 enum : uint8_t {
   F_JIGGLE = 1, F_TREMBLE = 2, F_WOBBLE = 4,
-  F_LOOK_SIDE = 8, F_LOOK_UP = 16, F_AVERT = 32
+  F_LOOK_SIDE = 8, F_LOOK_UP = 16, F_AVERT = 32, F_LOOK_DOWN = 64
 };
 
 struct EyeT { float w, h, r, dx, dy, lid, lidB, slope, cheek, shine; };
@@ -36,6 +36,20 @@ struct ExprDef {
   EyeT L, R;
   uint8_t glyph, blush, acc, flags, morph, mouth;   // morph: 0..100 = how circular (MORPH pack)
 };
+
+// ---- the HUMAN face style (eyes with irises + lids, brows, a real mouth) ----
+// one row per expression, generated from tools/human_emotions.py
+struct HEye   { float w, h, r, dy, lid, lidB, slope, cheek, iris, wet, by, bi, bo, arch; };
+struct HMouth { float w, o, l, r, mu, y, x, teeth, tongue, wave; };
+struct HumanDef {
+  HEye L, R; HMouth m;
+  float dx, tilt;
+  uint8_t glyph, blush, acc, flags;
+};
+extern const HumanDef HUMANS[EX_COUNT];
+extern const int8_t   EX_VALENCE[EX_COUNT];   // -100..100   how pleasant
+extern const int8_t   EX_AROUSAL[EX_COUNT];   // -100..100   how energetic
+extern const HMouth   HMOUTH_PRESET[17];      // the old 17 mouth shapes in human form
 
 extern const ExprDef EXPRS[EX_COUNT];
 extern const char* const FACE_NAMES[EX_COUNT];

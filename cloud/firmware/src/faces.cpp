@@ -63,6 +63,9 @@ int mouthIndexByName(const char* n) {
 static int8_t gMouthOv = -1;
 void facesSetMouthOverride(int8_t mouth) { gMouthOv = mouth; }
 
+static void humanTargets(FaceRig& r, Expression e, Mood mood, uint8_t variant);   // faces_human.inc
+static void drawHuman(U8G2& g, const FaceRig& r, int cy, float sc);
+
 void rigSetFace(FaceRig& r, Expression e, EyePack pack, Mood mood) {
   rigSetFaceVariant(r, e, pack, mood, 0);
 }
@@ -72,6 +75,7 @@ void rigSetFaceVariant(FaceRig& r, Expression e, EyePack pack, Mood mood,
   if (e >= EX_COUNT) e = EX_NEUTRAL;
   if (pack >= PK_COUNT) pack = PK_BOXY;
   if (mood >= MD_COUNT) mood = MD_BALANCED;
+  if (pack == PK_HUMAN) { humanTargets(r, e, mood, variant); return; }
   const ExprDef& x = EXPRS[e];
   const MoodDef& m = MOODS[mood];
   const float k = m.express;
@@ -528,7 +532,10 @@ static void drawMouth(int type, float s, int cx, int my, float t) {
 // ------------------------------------------------------------
 //  Whole face
 // ------------------------------------------------------------
+#include "faces_human.inc"     // the human style: humanTargets() + drawHuman()
+
 void drawFace(U8G2& g, const FaceRig& r, EyePack pack, int cy, float sc) {
+  if (pack == PK_HUMAN) { drawHuman(g, r, cy, sc); return; }
   G = &g;
   g.setDrawColor(1);
   const int cx = FACE_CX;

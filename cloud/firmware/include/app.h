@@ -4,7 +4,6 @@
 #include "config.h"
 #include "faces.h"
 #include "animations.h"
-#include "hands.h"
 #include "pomodoro.h"
 #include "alarms.h"
 #include "touch.h"
@@ -29,7 +28,6 @@ struct App {
   int8_t  packOv = -1;          // -1 = the saved eye style
   int8_t  moodOv = -1;          // -1 = the saved mood
   int8_t  mouthOv = -1;         // -1 = the expression's own mouth
-  uint8_t handPose = HP_REST;   // the arms
   uint32_t ovAt = 0;            // when the overrides were set
   Expression reactFace = EX_NEUTRAL;
   uint32_t reactUntil = 0;

@@ -8,9 +8,16 @@
 //  hard-cutting.  Also: gaze, blink, breathing, wobble, squash.
 // ============================================================
 
-#define EYE_NP 10          // w,h,r,dx,dy,lid,lidB,slope,cheek,shine
+#define EYE_NP 15          // w,h,r,dx,dy,lid,lidB,slope,cheek,shine  +  (human style) iris,brow y/inner/outer/arch
 enum EyeParam : uint8_t {
-  P_W = 0, P_H, P_R, P_DX, P_DY, P_LID, P_LIDB, P_SLOPE, P_CHEEK, P_SHINE
+  P_W = 0, P_H, P_R, P_DX, P_DY, P_LID, P_LIDB, P_SLOPE, P_CHEEK, P_SHINE,
+  P_IRIS, P_BY, P_BI, P_BO, P_BARCH            // human style only (P_SHINE = wetness there)
+};
+
+// human style: the MOUTH is a set of springs too (width, opening, corner lifts ...)
+#define MP_N 11
+enum MouthParam : uint8_t {
+  MP_W = 0, MP_O, MP_L, MP_R, MP_MU, MP_Y, MP_X, MP_TEETH, MP_TONGUE, MP_TILT, MP_WAVE
 };
 
 struct Spring {
@@ -39,6 +46,8 @@ struct FaceRig {
   // petting: head leans into the hand (0..1)
   Spring lean;
   float  leanT = 0;
+  // human style mouth + head tilt (springs; slower than the brows so the face "cascades")
+  float mcur[MP_N], mvel[MP_N], mtgt[MP_N];
   // mouth: shape swaps through a quick shrink; mouthS = size 0..1
   uint8_t mouth = 0, mouthT = 0;
   Spring  mouthS;

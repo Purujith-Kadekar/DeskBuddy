@@ -155,7 +155,6 @@ void sensorsTick() {
       // level stuck "pressed" for 90 s: the module is in toggle mode
       latchMode = true;
       skipNextEdge = true;
-      Serial.println(F("[TOUCH] TTP223 toggle mode detected - edge taps"));
     }
 #endif
   } else {

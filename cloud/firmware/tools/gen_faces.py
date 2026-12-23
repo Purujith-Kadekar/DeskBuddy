@@ -23,12 +23,14 @@ Eye parameters (pixels on the 128x64 screen):
     shine   glossy highlight size 0..1
 Glyph eyes (heart, flame, chevron ...) ignore the eye-style pack.
 """
-import os, json
+import os, sys, json
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import human_emotions as HE
 
-F_JIGGLE, F_TREMBLE, F_WOBBLE, F_LOOK_SIDE, F_LOOK_UP, F_AVERT = 1, 2, 4, 8, 16, 32
+F_JIGGLE, F_TREMBLE, F_WOBBLE, F_LOOK_SIDE, F_LOOK_UP, F_AVERT, F_LOOK_DOWN = 1, 2, 4, 8, 16, 32, 64
 
 GLYPHS = ["none", "spiral", "x", "heart", "flame", "chevron", "paw", "arch"]
-ACCS   = ["none", "tear", "sweat", "zzz", "heart"]
+ACCS   = HE.ACCS
 MOUTHS = ["none", "smile", "tiny", "grin", "laugh", "frown", "pout", "flat", "omega",
           "kiss", "wail", "o", "snore", "yawn", "smirk", "wavy", "tongue"]
 G = {n: i for i, n in enumerate(GLYPHS)}
@@ -99,7 +101,13 @@ def _fix(row):
     n, L, R, gl, bl, ac, fl, mo, mth = row
     return (n, L, R, G[gl], bl, A[ac], fl, mo, MO[mth])
 EXPRESSIONS = [_fix(r) for r in EXPRESSIONS]
+# the new human emotions: the classic eye styles show their closest classic face
+for _name, _alias in HE.ORDER:
+    _row = next(r for r in EXPRESSIONS if r[0] == _alias)
+    EXPRESSIONS.append((_name,) + _row[1:])
 NAMES = [e[0] for e in EXPRESSIONS]
+NEW_NAMES = set(n for n, _ in HE.ORDER)
+assert set(NAMES) == set(HE.HUMAN), set(NAMES) ^ set(HE.HUMAN)
 
 PACKS = [
     ("boxy",  "Rounded rectangles"),
@@ -108,6 +116,7 @@ PACKS = [
     ("pixel", "Chunky retro pixels"),
     ("sleek", "Thin robot visor"),
     ("cat",   "Cat eyes, slit pupils"),
+    ("human", "Human eyes: irises, lids, brows"),
 ]
 
 def S(*steps):
@@ -174,6 +183,55 @@ MOODS = [
          scenes=[S(("yawn", 2000), ("sleepy", 1600), ("sleep", 3000), ("surprised", 900), ("neutral", 1000))]),
 ]
 
+# voices of the new emotions: an existing (or new, see audio.cpp) E_<name> sound
+VOICE = dict(joy="happy", excited="party", affection="love", hurt="cry", teary="sad", sorry="sad",
+             tired="yawn", exhausted="yawn", sigh="sad", awe="wow", melt="cute", flirty="kiss",
+             scared="scared", terrified="scared", curious="curious", sneeze="sneeze",
+             relieved="sad", playful="blep", lonely="sad", gloomy="sad", hopeful="cute",
+             furious="angry", grumble="angry", frustrated="angry")
+# ---- v3.24: every personality uses the new human emotions --------------
+MOOD_OVERRIDES = {
+  "balanced": dict(
+    pool=["neutral", "neutral", "content", "happy", "amused", "curious", "attentive", "thinking",
+          "chill", "dreamy", "hopeful", "playful", "proud", "serious", "whistle", "listening"],
+    pet=["happy", "content", "giggle", "affection"], petPhase=["content", "bliss", "affection"], afterglow="happy",
+    scenes=[S(("curious", 1500), ("thinking", 1500), ("amused", 1300), ("happy", 1200)),
+            S(("surprised", 900), ("excited", 1300), ("proud", 1400), ("content", 1500))]),
+  "dramatic": dict(
+    pool=["surprised", "hurt", "cry", "bawl", "furious", "wow", "scared", "dead", "love", "animelove",
+          "dizzy", "determined", "flustered", "proud", "teary", "awe"],
+    pet=["wow", "teary", "animelove", "excited"], petPhase=["wow", "animelove", "love"], afterglow="teary",
+    scenes=[S(("surprised", 1000), ("hurt", 1400), ("teary", 1500), ("cry", 1700), ("bawl", 1500), ("determined", 1500), ("proud", 1500)),
+            S(("scared", 1000), ("terrified", 1000), ("dizzy", 1200), ("dead", 1600), ("sigh", 1500), ("relieved", 1400), ("neutral", 800))]),
+  "silent": dict(
+    pool=["neutral", "neutral", "neutral", "content", "bored", "sleepy", "chill", "serious",
+          "dreamy", "yawn", "attentive", "tired", "sigh", "listening", "relieved", "cute"],
+    pet=["content", "cute", "bliss"], petPhase=["content", "bliss", "melt"], afterglow="content", scenes=[]),
+  "active": dict(
+    pool=["happy", "laugh", "party", "wink", "wow", "surprised", "giggle", "excited",
+          "blep", "playful", "mischief", "joy", "curious", "confused", "flirty", "determined"],
+    pet=["giggle", "xd", "party", "joy"], petPhase=["giggle", "xd", "party"], afterglow="laugh",
+    scenes=[S(("wow", 900), ("excited", 1400), ("party", 1700)),
+            S(("mischief", 1300), ("playful", 1400), ("sneeze", 1100), ("xd", 1400))]),
+  "romantic": dict(
+    pool=["love", "affection", "melt", "kiss", "shy", "embarrassed", "wink", "flirty",
+          "dreamy", "dreamy", "bliss", "content", "cute", "hopeful", "minilove", "sleepy"],
+    pet=["love", "shy", "kiss", "affection"], petPhase=["shy", "affection", "animelove"], afterglow="kiss",
+    scenes=[S(("shy", 1500), ("flustered", 1300), ("love", 2000), ("kiss", 1400), ("flirty", 1300))]),
+  "grumpy": dict(
+    pool=["annoyed", "bored", "bored", "sus", "sus", "serious", "contempt", "skeptical",
+          "grumble", "sulky", "focus", "yawn", "disgusted", "tired", "smug", "frustrated"],
+    pet=["annoyed", "sulky", "smug"], petPhase=["sulky", "content", "affection"], afterglow="smug",
+    scenes=[S(("annoyed", 1400), ("grumble", 1500), ("frustrated", 1400), ("sulky", 1500), ("sigh", 1400), ("smug", 1300))]),
+  "sleepy": dict(
+    pool=["sleepy", "sleepy", "sleepy", "sleep", "sleep", "yawn", "yawn", "tired",
+          "exhausted", "neutral", "bliss", "dreamy", "content", "chill", "sigh", "relieved"],
+    pet=["sleepy", "bliss", "content"], petPhase=["bliss", "sleepy", "sleep"], afterglow="yawn",
+    scenes=[S(("yawn", 2000), ("tired", 1600), ("sleep", 3000), ("surprised", 900), ("neutral", 1000))]),
+}
+for _m in MOODS:
+    _m.update(MOOD_OVERRIDES[_m["name"]])
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -220,6 +278,27 @@ def gen_cpp_faces():
     open(os.path.join(ROOT, "src", "face_table.inc"), "w").write("".join(out))
 
 
+def gen_human_table():
+    def eye_h(d):
+        return "{" + ",".join(f(d[k]) for k in HE.EYE_KEYS) + "}"
+    def mouth_h(d):
+        return "{" + ",".join(f(d[k]) for k in HE.MOUTH_KEYS) + "}"
+    out = ["// AUTO-GENERATED by tools/gen_faces.py from tools/human_emotions.py - do not edit by hand\n"]
+    out.append("const HumanDef HUMANS[EX_COUNT] = {\n")
+    for n in NAMES:
+        h = HE.HUMAN[n]
+        out.append("  /*%-11s*/ { %s, %s, %s, %s, %s, %d, %d, %d, %d },\n" % (
+            n, eye_h(h["L"]), eye_h(h["R"]), mouth_h(h["M"]), f(h["dx"]), f(h["tilt"]),
+            h["glyph"], h["blush"], h["acc"], h["flags"]))
+    out.append("};\n\nconst int8_t EX_VALENCE[EX_COUNT] = { %s };\n" % ", ".join(str(HE.VA[n][0]) for n in NAMES))
+    out.append("const int8_t EX_AROUSAL[EX_COUNT] = { %s };\n" % ", ".join(str(HE.VA[n][1]) for n in NAMES))
+    out.append("\nconst HMouth HMOUTH_PRESET[17] = {\n")
+    for m in MOUTHS:
+        out.append("  /*%-7s*/ %s,\n" % (m, mouth_h(HE.HM_PRESET[m])))
+    out.append("};\n")
+    open(os.path.join(ROOT, "src", "human_table.inc"), "w").write("".join(out))
+
+
 def gen_cpp_moods():
     out = ["// AUTO-GENERATED by tools/gen_faces.py - do not edit by hand\n"]
     for mi, m in enumerate(MOODS):
@@ -253,7 +332,8 @@ def gen_emo_table():
     out = ["// AUTO-GENERATED by tools/gen_faces.py - one buzzer voice per expression (defined in audio.cpp)\n"]
     out.append("static const Seq EMO_TABLE[EX_COUNT] = {\n")
     for n in NAMES:
-        out.append("  {E_%s, LEN(E_%s)},\n" % (n.upper(), n.upper()))
+        v = VOICE.get(n, "silence" if n in NEW_NAMES else n).upper()
+        out.append("  {E_%s, LEN(E_%s)},\n" % (v, v))
     out.append("};\n")
     open(os.path.join(ROOT, "src", "emo_table.inc"), "w").write("".join(out))
 
@@ -269,7 +349,13 @@ def gen_js():
     consts = "".join("const GL_%s=%d;" % (g.upper(), i) for i, g in enumerate(GLYPHS)) + \
              "".join("const AC_%s=%d;" % (a.upper(), i) for i, a in enumerate(ACCS)) + \
              "".join("const MO_%s=%d;" % (m.upper(), i) for i, m in enumerate(MOUTHS)) + "\n"
-    js_tables = consts + ("const EXPR=%s;\nconst PACKS=%s;\nconst MOODS=%s;\n" % (
+    hum = []
+    for n in NAMES:
+        h = HE.HUMAN[n]
+        hum.append([[h["L"][k] for k in HE.EYE_KEYS], [h["R"][k] for k in HE.EYE_KEYS], [h["M"][k] for k in HE.MOUTH_KEYS],
+                    h["dx"], h["tilt"], h["glyph"], h["blush"], h["acc"], h["flags"]])
+    human_js = "const HUMANS=%s;\n" % json.dumps(hum, separators=(",", ":"))
+    js_tables = consts + human_js + ("const EXPR=%s;\nconst PACKS=%s;\nconst MOODS=%s;\n" % (
         json.dumps(exr, separators=(",", ":")),
         json.dumps([[p[0], p[1]] for p in PACKS], separators=(",", ":")),
         json.dumps(mo, separators=(",", ":"))))
@@ -285,6 +371,7 @@ def gen_js():
 if __name__ == "__main__":
     gen_enum()
     gen_cpp_faces()
+    gen_human_table()
     gen_cpp_moods()
     gen_emo_table()
     gen_js()

@@ -114,6 +114,10 @@ static const Note E_WOW[]       PROGMEM = { G(330,784,200), R(30), T(880,90) }; 
 static const Note E_CUTE[]      PROGMEM = { T(659,60), T(784,90) };                       // twinkle
 static const Note E_KISS[]      PROGMEM = { G(659,880,70), R(20), T(784,50) };            // mwah
 static const Note E_ANIMELOVE[] PROGMEM = { T(523,60), T(659,60), T(784,110) };           // sparkly
+// new human emotions with a voice of their own
+static const Note E_CURIOUS[]   PROGMEM = { G(392,523,110), R(30), G(440,587,150) };      // rising "hm?"
+static const Note E_SCARED[]    PROGMEM = { G(587,698,60), R(25), G(523,659,60), R(25), G(587,740,80) };  // little "eep"
+static const Note E_SNEEZE[]    PROGMEM = { G(330,392,70), R(60), G(784,262,160) };      // ah... CHOO
 // every other expression is silent - a face change alone is expression enough
 static const Note E_SILENCE[] PROGMEM = { R(1) };
 #define E_NEUTRAL    E_SILENCE

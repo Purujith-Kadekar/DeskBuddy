@@ -38,13 +38,26 @@ struct __attribute__((packed)) Alarm {
   uint8_t  type;       // AlarmType
   char     label[ALARM_LABEL_LEN];  // zero-terminated, sanitized
   char     id[ALARM_ID_LEN];        // zero-terminated stable cloud id
+  // v3.23: optional active window for DAILY / WEEKLY entries.
+  //   fromYear == 0  -> no start date (active from now on)
+  //   toYear   == 0  -> no end date   (never stops)
+  // the window is inclusive on both days
+  uint16_t fromYear;
+  uint8_t  fromMonth;
+  uint8_t  fromDay;
+  uint16_t toYear;
+  uint8_t  toMonth;
+  uint8_t  toDay;
 };
 
 void    alarmsBegin();                    // load from NVS
 int     alarmsCount();
 int     alarmsCapacity();
 Alarm   alarmGet(int i);                  // returns zeroed Alarm if bad idx
-int     alarmAdd(const Alarm& a);          // idx or -1 (full)
+int     alarmAdd(const Alarm& a);
+// cloud mode: drop the entry that rings farthest away (finished / switched-off ones first) to free a slot.
+// Local only - the cloud still has it and sends it back when its day comes close.
+bool    alarmEvictOne();
 bool    alarmUpdate(int i, const Alarm& a);
 bool    alarmRemove(int i);
 int     alarmFind(const char* id);         // idx of the entry with this id, -1 if absent
@@ -58,6 +71,10 @@ int     alarmsCheck(const struct tm& now, int from = 0);
 
 // one-time / countdown entries only: epoch of their target moment (false for daily / weekly)
 bool    alarmTargetTime(const Alarm& a, time_t& out);
+
+// v3.23: is a daily / weekly entry inside its from..to window on this day?
+// (entries without a window are always inside)
+bool    alarmInWindow(const Alarm& a, int y, int m, int d);
 
 // true when y-m-d is a real calendar date (Feb 30 and friends are not)
 bool    validDate(int y, int m, int d);

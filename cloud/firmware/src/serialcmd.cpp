@@ -80,10 +80,7 @@ static void cmdFace(const String& arg) {
   if (idx < 0) { err("unknown face " + rest); return; }
   appWake();
   app.faceVariant = (uint8_t)(variant < 0 ? 0 : (variant % VARIANT_COUNT));
-  if (hands.length()) {
-    int h = handIndexByName(hands.c_str());
-    if (h < HP_COUNT) app.handPose = (uint8_t)h;
-  }
+  // hand poses removed by user request; a 3rd field is ignored.
   if (mouth.length()) {
     int m = mouthIndexByName(mouth.c_str());
     app.mouthOv = (int8_t)(m >= 0 ? m : -1);

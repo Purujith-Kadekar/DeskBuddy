@@ -115,6 +115,23 @@ int taskAdd(const Task& t) {
   return nTasks - 1;
 }
 
+// Cloud mode (v3.26): frees ONE slot - finished tasks first (oldest), else the one farthest in the future.
+// Local only: the cloud keeps it and sends it back when its day comes close.
+bool taskEvictOne() {
+  if (nTasks == 0) return false;
+  int best = -1;
+  double bestScore = -1.0;
+  for (int i = 0; i < nTasks; i++) {
+    const Task& t = list[i];
+    double day = (double)t.year * 372.0 + t.month * 31.0 + t.day;     // sortable day number
+    double score = t.done ? 1e9 - day : day;                          // done: the oldest first
+    if (score > bestScore) { bestScore = score; best = i; }
+  }
+  if (best < 0) return false;
+  Serial.printf("[TASK] list full: '%s' stays in the cloud only\n", list[best].title);
+  return taskRemove(best);
+}
+
 bool taskUpdate(int i, const Task& t) {
   if (i < 0 || i >= nTasks) return false;
   list[i] = t;

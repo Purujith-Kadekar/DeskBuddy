@@ -2,10 +2,6 @@
 
 ESP32-C3 + SH1106 OLED + TTP223 touch + tilt switch + passive buzzer.
 
-> This is the **cloud edition**. Start with [`../README.md`](../README.md) for the whole setup
-> (Firebase, Vercel, Ventuno Q). Before building, copy `include/wifi_credentials.example.h` to
-> `include/wifi_credentials.h` and fill it in.
-
 ## 0. Cloud sync (v3.20): Vercel is the planner's home
 
 Alarms, reminders and tasks now live in a cloud database behind your **Vercel web app**

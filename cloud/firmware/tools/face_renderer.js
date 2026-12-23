@@ -3,10 +3,14 @@
    Same maths, same spans-only rasteriser => same pixels as the OLED.
    Tables (EXPR / PACKS / MOODS) are prepended by tools/gen_faces.py
    ============================================================ */
-const NP = 10, PW = 0, PH = 1, PR = 2, PDX = 3, PDY = 4, PLID = 5, PLIDB = 6, PSL = 7, PCHK = 8, PSH = 9;
-const NEU = [24, 30, .45, 22, 0, 0, 0, 0, 0, .5];
-const F_JIGGLE = 1, F_TREMBLE = 2, F_WOBBLE = 4, F_LOOK_SIDE = 8, F_LOOK_UP = 16, F_AVERT = 32;
-const PK_BOXY = 0, PK_ORB = 1, PK_MORPH = 2, PK_PIXEL = 3, PK_SLEEK = 4, PK_CAT = 5;
+const NP = 15, PW = 0, PH = 1, PR = 2, PDX = 3, PDY = 4, PLID = 5, PLIDB = 6, PSL = 7, PCHK = 8, PSH = 9, PIRIS = 10, PBY = 11, PBI = 12, PBO = 13, PARCH = 14;
+const NEU = [24, 30, .45, 22, 0, 0, 0, 0, 0, .5, .58, 0, 0, 0, 1.5];
+const MPN = 11, MW = 0, MOP = 1, ML = 2, MR = 3, MMU = 4, MY = 5, MX = 6, MTEETH = 7, MTONG = 8, MTILT = 9, MWAVE = 10;
+const MNEU = [7, 0, 1.2, 1.2, 0, 0, 0, 0, 0, 0, 0];
+const CHK = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, .85, 1.45, 1.45, 1.45, 1.2];
+const MPK = [.8, .7, .75, .75, .8, .7, .7, .9, .9, .45, 1];
+const F_JIGGLE = 1, F_TREMBLE = 2, F_WOBBLE = 4, F_LOOK_SIDE = 8, F_LOOK_UP = 16, F_AVERT = 32, F_LOOK_DOWN = 64;
+const PK_BOXY = 0, PK_ORB = 1, PK_MORPH = 2, PK_PIXEL = 3, PK_SLEEK = 4, PK_CAT = 5, PK_HUMAN = 6;
 const rnd = x => x < 0 ? -Math.round(-x) : Math.round(x);
 const q64 = x => rnd(x * 64) / 64;
 const clampf = (v, a, b) => v < a ? a : (v > b ? b : v);
@@ -18,6 +22,7 @@ function makeRig() {
     blink: 0, blinkT: 0, blinkSpeed: 1, bph: 0, by: 0, bamp: 1, wob: 0, wph: 0, tempo: 1,
     cur: [NEU.slice(), NEU.slice()], vel: [new Array(NP).fill(0), new Array(NP).fill(0)],
     tgt: [NEU.slice(), NEU.slice()], gl: 0, glv: 0, glT: 0, ln: 0, lnv: 0, lnT: 0, mouth: 0, mouthT: 0, ms: 1, msv: 0, blush: 0, blushT: 0, glyph: 0, glyphT: 0, acc: 0, flags: 0,
+    mcur: MNEU.slice(), mvel: new Array(MPN).fill(0), mtgt: MNEU.slice(),
     t: 0, spin: 0
   };
 }
@@ -37,8 +42,13 @@ function rigTick(r, dt) {
   for (let e = 0; e < 2; e++) for (let p = 0; p < NP; p++) {
     let target = r.tgt[e][p];
     if (swapping && p === PH) target = 2;
-    const a = (target - r.cur[e][p]) * k - r.vel[e][p] * d;
+    const ck = CHK[p];
+    const a = (target - r.cur[e][p]) * k * ck * ck - r.vel[e][p] * d * ck;
     r.vel[e][p] += a * dt; r.cur[e][p] += r.vel[e][p] * dt;
+  }
+  for (let i = 0; i < MPN; i++) {
+    const mk = MPK[i], a = (r.mtgt[i] - r.mcur[i]) * k * mk * mk - r.mvel[i] * d * mk;
+    r.mvel[i] += a * dt; r.mcur[i] += r.mvel[i] * dt;
   }
   if (swapping && r.cur[0][PH] < 6) r.glyph = r.glyphT;
   const lk = 120 * tp * tp, ld = 15 * tp;
@@ -58,6 +68,7 @@ function rigTick(r, dt) {
 }
 function rigSetFace(r, e, pack, mood) {
   if (e < 0 || e >= EXPR.length) e = 0;
+  if (pack === PK_HUMAN) { humanTargets(r, e, mood); return; }
   const x = EXPR[e], m = MOODS[mood] || MOODS[0], k = m.ex;
   for (let s = 0; s < 2; s++) {
     const inn = s ? x[2] : x[1];     // [w,h,r,dx,dy,lid,lidB,slope,cheek,shine]
@@ -76,7 +87,7 @@ function rigSetFace(r, e, pack, mood) {
       case PK_SLEEK: w *= 1.25; h = Math.max(3, h * .55); frac = 1; dx += 3; shineK = 0; break;
       case PK_CAT: w *= .8; h *= 1.12; frac = 1; shineK = 1; break;
     }
-    r.tgt[s] = [w, h, frac, dx, dy, lid, lidB, slope, cheek, shine * shineK];
+    r.tgt[s] = [w, h, frac, dx, dy, lid, lidB, slope, cheek, shine * shineK, NEU[10], 0, 0, 0, NEU[14]];
   }
   r.glyphT = x[3]; r.mouthT = x[8]; r.acc = x[5]; r.flags = x[6]; r.blushT = x[4];
   r.tempo = m.tp; r.blinkSpeed = m.bs; r.bamp = m.bo;
@@ -324,8 +335,294 @@ function drawMouth(g, type, s, cx, my, t) {
   }
 }
 
+/* ============================================================
+   HUMAN face style (JS twin of src/faces_human.inc).  Tables HUMANS /
+   EX_VAL / EX_ARO are prepended by tools/gen_faces.py.
+   ============================================================ */
+const HN_EYE = { w: 30, h: 25, lid: .16, iris: .62 };
+const HN_MOUTH = { w: 7, l: 1.2, r: 1.2 };
+const lerpN = (n, v, k) => n + (v - n) * k;
+
+function humanTargets(r, e, mood) {
+  if (e < 0 || e >= HUMANS.length) e = 0;
+  const h = HUMANS[e], m = MOODS[mood] || MOODS[0], k = m.ex;
+  // HUMANS row: [L(14), R(14), M(10), dx, tilt, glyph, blush, acc, flags]
+  // eye: w,h,r,dy,lid,lidB,slope,cheek,iris,wet,by,bi,bo,arch
+  for (let s = 0; s < 2; s++) {
+    const i = s ? h[1] : h[0];
+    r.tgt[s] = [
+      lerpN(HN_EYE.w, i[0], k), lerpN(HN_EYE.h, i[1], k), i[2], h[3], i[3] * k,
+      clampf(lerpN(HN_EYE.lid, i[4], k), 0, .97), clampf(i[5] * k, 0, .7), clampf(i[6] * k, -1, 1), clampf(i[7] * k, 0, 1),
+      clampf(i[9], 0, 1), clampf(lerpN(HN_EYE.iris, i[8], k), .25, .95),
+      i[10] * k, i[11] * k, i[12] * k, i[13]
+    ];
+  }
+  const hm = h[2];     // w,o,l,r,mu,y,x,teeth,tongue,wave
+  r.mtgt = [lerpN(HN_MOUTH.w, hm[0], k), hm[1] * k, lerpN(HN_MOUTH.l, hm[2], k), lerpN(HN_MOUTH.r, hm[3], k),
+            hm[4] * k, hm[5], hm[6], hm[7], hm[8], h[4] * k, hm[9]];
+  r.glyphT = h[5]; r.mouthT = 0; r.acc = h[7]; r.flags = h[8]; r.blushT = h[6];
+  r.tempo = m.tp; r.blinkSpeed = m.bs; r.bamp = m.bo;
+}
+
+function tline(g, x0, y0, x1, y1, th) { for (let o = 0; o < th; o++) g.line(x0, y0 + o, x1, y1 + o); }
+function tcurve(g, ax, ay, bx, by, cx, cy, th) {
+  let px_ = ax, py_ = ay;
+  for (let i = 1; i <= 8; i++) {
+    const u = i / 8, iu = 1 - u;
+    const x = rnd(iu * iu * ax + 2 * iu * u * bx + u * u * cx), y = rnd(iu * iu * ay + 2 * iu * u * by + u * u * cy);
+    tline(g, px_, py_, x, y, th); px_ = x; py_ = y;
+  }
+}
+function heartShape(g, ex, ey, iw, ih, color) {
+  let rl = rnd(iw * .27); if (rl < 1) rl = 1;
+  const lx = rnd(ex - iw * .235), rx = rnd(ex + iw * .235), ly = rnd(ey - ih * .13);
+  g.c = color;
+  g.ellipse(lx, ly, rl, rl); g.ellipse(rx, ly, rl, rl);
+  const top = rnd(ey - ih * .10), tip = rnd(ey + ih * .50);
+  g.tri(ex - rnd(iw * .50), top, ex + rnd(iw * .50), top, ex, tip);
+  g.c = 1;
+}
+function sparkle(g, x, y, s) { g.px(x, y); for (let i = 1; i <= s; i++) { g.px(x - i, y); g.px(x + i, y); g.px(x, y - i); g.px(x, y + i); } }
+function blushPatch(g, cx, cy, rx, ry, level) {
+  for (let yy = -ry; yy <= ry; yy++) {
+    const t = yy / (ry + .5), hx = Math.floor((rx + .5) * Math.sqrt(Math.max(0, 1 - t * t)));
+    for (let xx = -hx; xx <= hx; xx++) {
+      const X = cx + xx, Y = cy + yy;
+      const on = level >= 2 ? (((X + Y) & 1) === 0) : (((X & 1) === 0) && ((Y & 1) === 0));
+      if (on) g.px(X, Y);
+    }
+  }
+}
+
+function humanEye(g, side, p, exf, eyf, w, h, sc, lookX, lookY, bl, glyph, tt, spin, lidAdd) {
+  let iw = rnd(w), ih = rnd(h);
+  if (iw < 4) iw = 4; if (ih < 4) ih = 4;
+  const ex = rnd(exf), ey = rnd(eyf);
+  const x0 = ex - (iw >> 1), x1 = x0 + iw - 1, y0 = ey - (ih >> 1), y1 = y0 + ih - 1;
+  const o = { ex, ey, x0, x1, y0, y1 };
+  g.c = 1;
+  if (glyph === GL_CHEVRON) { drawChevron(g, side, ex, ey, iw, ih); return o; }
+  if (glyph === GL_ARCH)    { drawArch(g, ex, ey, iw, ih); return o; }
+  if (glyph === GL_HEART) {
+    const b = 1 + .10 * Math.max(0, Math.sin(tt * 8));
+    const hs = rnd(Math.min(iw + 2, ih + 4) * b);
+    heartShape(g, ex, ey, hs, hs, 1);
+    g.c = 0; g.px(ex - Math.trunc(hs / 4), ey - Math.trunc(hs / 5)); g.c = 1;
+    return o;
+  }
+  const rr = p[PR], ell = rr >= .9;
+  if (ell) g.ellipse(ex, ey, iw >> 1, ih >> 1);
+  else g.rbox(x0, y0, iw, ih, rnd(rr * Math.min(iw, ih) / 2));
+  if (glyph === GL_X) {
+    const hv = Math.max(3, Math.trunc(Math.min(iw, ih) / 3));
+    g.c = 0;
+    for (let q = 0; q <= 1; q++) { g.line(ex - hv + q, ey - hv, ex + hv + q, ey + hv); g.line(ex - hv + q, ey + hv, ex + hv + q, ey - hv); }
+    g.c = 1;
+    return o;
+  }
+  let irisR = p[PIRIS] * ih * .5;
+  if (irisR > iw * .5 - 2) irisR = iw * .5 - 2;
+  if (irisR < 2) irisR = 2;
+  let ax = iw * .5 - irisR - 1, ay = ih * .5 - irisR - .5;
+  if (ax < 0) ax = 0; if (ay < 0) ay = 0;
+  let gx = clampf(lookX, -1.3, 1.3) * ax * .78, gy = clampf(lookY, -1.3, 1.3) * ay * .78;
+  const rx2 = ax > .01 ? gx / ax : 0, ry2 = ay > .01 ? gy / ay : 0, n2 = rx2 * rx2 + ry2 * ry2;
+  if (n2 > 1) { const inv = 1 / Math.sqrt(n2); gx *= inv; gy *= inv; }
+  const icx = rnd(ex + gx), icy = rnd(ey + gy), ir = rnd(irisR);
+  if (glyph === GL_SPIRAL) {
+    const R = Math.min(iw, ih) / 2 - 1;
+    g.c = 0;
+    let lx = 0, ly = 0;
+    for (let i = 0; i <= 30; i++) {
+      const u = i / 30, ang = u * 3 * 6.2832 + spin, rad = u * R;
+      const x = rnd(ex + Math.cos(ang) * rad), y = rnd(ey + Math.sin(ang) * rad);
+      if (i > 0) g.line(lx, ly, x, y);
+      lx = x; ly = y;
+    }
+    g.c = 1;
+  } else {
+    g.c = 0; g.ellipse(icx, icy, ir, ir); g.c = 1;
+    const wet = p[PSH], cr = wet > .72 ? 1 : 0;
+    const clx = icx - rnd(irisR * .38), cly = icy - rnd(irisR * .40);
+    if (ir >= 3) {
+      if (cr === 1) { g.ellipse(clx, cly, 1, 1); g.px(clx + rnd(irisR * .85), cly + rnd(irisR * 1.05)); }
+      else if (wet > .15) { g.px(clx, cly); g.px(clx + 1, cly); g.px(clx, cly + 1); g.px(clx + 1, cly + 1); }
+      else g.px(clx, cly);
+    }
+  }
+  g.c = 0;
+  let lid = clampf(p[PLID] + lidAdd, 0, .98);
+  lid = lid + (.98 - lid) * bl;
+  const lidB = p[PLIDB] + .10 * bl, sl = p[PSL], ck = p[PCHK], rx = iw * .5;
+  const archK = ih * .10 * (1 - lid);
+  const ytop = y0 - 3, ybot = y1 + 3;
+  const yuc = new Array(72).fill(0);
+  const contour = lid > .24 && lid < .9;
+  for (let x = x0 - 1; x <= x1 + 1; x++) {
+    let u = (x + .5 - ex) / rx;
+    if (u > 1) u = 1; if (u < -1) u = -1;
+    const tin = side < 0 ? u : -u, u2 = 1 - u * u;
+    const yu = y0 + ih * lid + ih * .45 * sl * tin - archK * u2;
+    const Yu = Math.ceil(yu - .5);
+    for (let y = ytop; y < Yu && y <= ybot; y++) g.px(x, y);
+    { const ci = x - (x0 - 1); if (ci >= 0 && ci < 72) yuc[ci] = Yu; }
+    const yl = y1 + 1 - ih * lidB - ih * ck * (.12 + .55 * u2);
+    const Yl = Math.floor(yl + .5);
+    for (let y = (Yl < ytop ? ytop : Yl); y <= ybot; y++) g.px(x, y);
+  }
+  g.c = 1;
+  if (contour) for (let x = x0 + 2; x <= x1 - 2; x++) { const ci = x - (x0 - 1); if (ci >= 0 && ci < 72) g.px(x, yuc[ci] - 2); }
+  if (ih * (1 - lid) - ih * (lidB + ck * .45) <= 3.4) {
+    g.c = 0;
+    for (let y = y0 - 2; y <= y1 + 2; y++) g.span(x0 - 2, x1 + 2, y);
+    g.c = 1;
+    const th2 = sc >= .75 ? 2 : 1, bow = Math.max(1, .12 * ih);
+    for (let x = x0 + 1; x <= x1 - 1; x++) {
+      const u = (x + .5 - ex) / rx, tin = side < 0 ? u : -u;
+      const yy = y0 + ih * .5 + ih * .12 * sl * tin + bow * (1 - u * u);
+      for (let q = 0; q < th2; q++) g.px(x, rnd(yy) + q);
+    }
+  }
+  return o;
+}
+
+function humanMouth(g, m, cx, my, sc, t) {
+  const hw = rnd(m[MW] * sc);
+  if (hw < 2) return;
+  const O = m[MOP] * sc, MU = m[MMU] * sc, L = m[ML] * sc, R = m[MR] * sc, wave = m[MWAVE] * sc;
+  const th = sc >= .8 ? 2 : 1, open = O >= (sc >= .8 ? 1.4 : 1.0);
+  let prevU = 0, prevL = 0;
+  for (let i = -hw; i <= hw; i++) {
+    const u = i / hw, u2 = u * u, lift = (L * (1 - u) + R * (1 + u)) * .5;
+    let yu = my - lift * u2;
+    if (MU > .01) yu -= MU * Math.sqrt(Math.max(0, 1 - u2));
+    if (wave > .01) yu += wave * Math.sin(u * 7.5 + t * 7);
+    const Yu = rnd(yu), x = cx + i;
+    if (!open) {
+      for (let k = 0; k < th; k++) g.px(x, Yu + k);
+      if (i > -hw && Math.abs(Yu - prevU) > 1) { const a = Math.min(prevU, Yu), b = Math.max(prevU, Yu); for (let y = a; y <= b; y++) g.px(x, y); }
+      prevU = Yu; continue;
+    }
+    const yl = yu + O * Math.sqrt(Math.max(0, 1 - u2));
+    let Yl = rnd(yl); if (Yl < Yu + 1) Yl = Yu + 1;
+    for (let k = 0; k < th; k++) { g.px(x, Yu + k); g.px(x, Yl - k); }
+    if (i === -hw || i === hw) for (let y = Yu; y <= Yl; y++) g.px(x, y);
+    const teeth = m[MTEETH];
+    if (teeth > .1) {
+      const tb = Yu + th + rnd(Math.min(Yl - Yu - th - 1, 1 + 2.2 * teeth * sc));
+      for (let y = Yu + th; y <= tb && y < Yl - 1; y++) g.px(x, y);
+    }
+    const tg = m[MTONG];
+    if (tg > .1) {
+      const tw = .62;
+      if (Math.abs(u) < tw) {
+        const prof = 1 - (u / tw) * (u / tw), th2 = rnd(prof * (Yl - Yu) * .55 * tg);
+        for (let y = Yl - th2; y < Yl - th + 1; y++) g.px(x, y);
+      }
+    }
+    prevU = Yu; prevL = Yl;
+  }
+}
+
+function drawHuman(g, r, cy, sc) {
+  g.c = 1;
+  const cx = 64, fl = r.flags;
+  const gl = clampf(r.gl, 0, 1), gk = 1 - .55 * gl, ln = clampf(r.ln, 0, 1.15);
+  const lookX = q64(r.lx * gk), lookY = q64(r.ly * gk), sq = r.sq;
+  const jig = (fl & F_JIGGLE) ? Math.sin(r.t * 18) * 1.2 : 0;
+  const trem = (fl & F_TREMBLE) ? Math.sin(r.t * 60) * .9 : 0;
+  const wob = ((fl & F_WOBBLE) ? Math.sin(r.t * 8) * 3 : 0) + Math.sin(r.wph) * r.wob * 4;
+  const sway = Math.sin(r.t * .9) * .7 + Math.sin(r.t * .37 + 1.3) * .5;
+  const offx = q64((trem + wob + sway) * sc), offy = q64((jig + r.by + ln * 3) * sc);
+  const bl = r.glyph ? 0 : r.blink, tilt = q64(r.mcur[MTILT]);
+  const eyeCY = q64(cy - 3 * sc);
+  const eo = [], eyeH = [], eyeW = [], eyeLid = [], pq = [];
+  for (let s = 0; s < 2; s++) {
+    pq[s] = r.cur[s].map(q64);
+    const p = pq[s];
+    const w = q64(p[PW] * sc * (1 + (1 - sq) * .4));
+    let h = q64(p[PH] * sc * sq * (1 - .08 * ln)); if (h < 3) h = 3;
+    const lidAdd = q64(lookY > 0 ? .10 * lookY : .05 * lookY);
+    const ex = q64(cx + (s ? p[PDX] : -p[PDX]) * sc + lookX * 2.2 * sc + offx);
+    const ey = q64(eyeCY + p[PDY] * sc + lookY * 1.4 * sc + offy + (s ? .5 : -.5) * tilt * sc);
+    eyeW[s] = w; eyeH[s] = h; eyeLid[s] = clampf(p[PLID] + lidAdd, 0, .98);
+    eo[s] = humanEye(g, s ? 1 : -1, p, ex, ey, w, h, sc, lookX, lookY, bl, r.glyph, r.t, r.spin, lidAdd);
+  }
+  {
+    const th = sc >= .75 ? 2 : 1;
+    for (let s = 0; s < 2; s++) {
+      const p = pq[s], side = s ? 1 : -1;
+      const lidDrop = eyeLid[s] * eyeH[s] * .20;
+      const baseY = q64(eo[s].ey - eyeH[s] * .5 - 4 * sc + p[PBY] * sc + lidDrop);
+      const xi = q64(eo[s].ex - side * eyeW[s] * .40 + lookX * 1.2 * sc), xo = q64(eo[s].ex + side * eyeW[s] * .62 + lookX * 1.2 * sc);
+      let yi = rnd(baseY + p[PBI] * sc), yo = rnd(baseY + p[PBO] * sc + 1 * sc);
+      const mx = (xi + xo) * .5;
+      let my2 = (yi + yo) * .5 - p[PARCH] * sc * 1.6;
+      if (yi < 1) yi = 1; if (yo < 1) yo = 1; if (my2 < 2) my2 = 2;
+      tcurve(g, rnd(xi), yi, mx, my2, rnd(xo), yo, th);
+    }
+  }
+  if (r.blush > .3) {
+    const lvl = r.blush > 1.2 ? 2 : 1;
+    for (let s = 0; s < 2; s++) {
+      const side = s ? 1 : -1;
+      blushPatch(g, eo[s].ex + side * rnd(eyeW[s] * .22), eo[s].y1 + rnd(4 * sc), rnd(7 * sc), Math.max(1, rnd(2.4 * sc)), lvl);
+    }
+  }
+  {
+    const mq = r.mcur.map(q64);
+    const mx = cx + rnd((mq[MX] + tilt * .6 + lookX * 1.6) * sc + offx);
+    let my = rnd(cy + (21 + mq[MY]) * sc + offy + tilt * .4 * sc);
+    if (gl > .5) { const mn = cy + rnd(24 * sc); if (my < mn) my = mn; }
+    if (my > 60) my = 60;
+    if (sc >= .45 && my < 62) humanMouth(g, mq, mx, my, sc, r.t);
+  }
+  const t = r.t;
+  if (r.acc === AC_HEART) {
+    const hs = rnd(12 * sc), b = 1 + .12 * Math.max(0, Math.sin(t * 7)), hh = rnd(hs * b);
+    heartShape(g, cx + rnd(52 * sc), rnd(eyeCY - 15 * sc), hh, hh, 1);
+  } else if (r.acc === AC_TEAR) {
+    for (let s = 0; s < 2; s++) {
+      const ph = (t * .75 + s * .4) % 1;
+      if (ph < .9) { const tx = eo[s].ex + (s ? 1 : -1) * (((eo[s].x1 - eo[s].x0 + 1) >> 1) - 3); drop(g, tx, eo[s].y1 - 1 + Math.trunc(ph * 18 * sc)); }
+    }
+  } else if (r.acc === AC_SWEAT) {
+    const ph = (t * .9) % 1; drop(g, eo[1].x1 + 4, eo[1].y0 - 3 + Math.trunc(ph * 14 * sc));
+  } else if (r.acc === AC_ZZZ) {
+    for (let k = 0; k < 2; k++) {
+      const ph = (t * .4 + k * .5) % 1;
+      if (ph < .85) zglyph(g, cx + rnd(30 * sc) + Math.trunc(ph * 12 * sc), rnd(eyeCY - 4 * sc) - Math.trunc(ph * 18 * sc), 3 + k);
+    }
+  } else if (r.acc === AC_SPARKLE) {
+    const a = (t * 1.3) % 1, b = (t * 1.3 + .5) % 1;
+    const sa = a < .5 ? 1 + Math.trunc(a * 4) : 1 + Math.trunc((1 - a) * 4);
+    const sb = b < .5 ? 1 + Math.trunc(b * 4) : 1 + Math.trunc((1 - b) * 4);
+    sparkle(g, cx + rnd(52 * sc), rnd(eyeCY - 14 * sc), sa);
+    sparkle(g, cx - rnd(53 * sc), rnd(eyeCY - 4 * sc), sb);
+  } else if (r.acc === AC_VEIN) {
+    const vx = cx + rnd(52 * sc), vy = rnd(eyeCY - 15 * sc), pulse = .5 + .5 * Math.sin(t * 9), a = 2 + Math.trunc(pulse * 1.5);
+    g.line(vx - a, vy - a, vx - 1, vy - 1); g.line(vx + 1, vy - 1, vx + a, vy - a);
+    g.line(vx - a, vy + a, vx - 1, vy + 1); g.line(vx + 1, vy + 1, vx + a, vy + a);
+  } else if (r.acc === AC_PUFF) {
+    const ph = (t * .5) % 1;
+    if (ph < .9) {
+      const px0 = cx + 14 + Math.trunc(ph * 14 * sc), py0 = cy + rnd(22 * sc) - Math.trunc(ph * 6 * sc), rr2 = 1 + Math.trunc(ph * 2.5);
+      g.ellipse(px0, py0, rr2 + 1, rr2); g.ellipse(px0 + 3, py0 - 1, rr2, rr2 > 1 ? rr2 - 1 : 1);
+    }
+  } else if (r.acc === AC_QMARK) {
+    const qx = cx + rnd(52 * sc), qy = rnd(eyeCY - 17 * sc);
+    g.px(qx - 1, qy); g.px(qx, qy - 1); g.px(qx + 1, qy - 1); g.px(qx + 2, qy); g.px(qx + 2, qy + 1);
+    g.px(qx + 1, qy + 2); g.px(qx, qy + 3); g.px(qx, qy + 4); g.px(qx, qy + 6);
+  } else if (r.acc === AC_DOTS) {
+    const n = 1 + Math.trunc((t * 2) % 3), dx0 = cx + rnd(46 * sc), dy0 = rnd(eyeCY - 17 * sc);
+    for (let i = 0; i < n; i++) { g.px(dx0 + i * 4, dy0); g.px(dx0 + i * 4 + 1, dy0); g.px(dx0 + i * 4, dy0 + 1); g.px(dx0 + i * 4 + 1, dy0 + 1); }
+  }
+  drawGlasses(g, r.gl, cx, rnd(eyeCY), sc);
+}
+
 function drawFace(g, r, pack, cy, sc) {
   if (sc === undefined) sc = 1;
+  if (pack === PK_HUMAN) { drawHuman(g, r, cy, sc); return; }
   g.c = 1;
   const cx = 64, fl = r.flags;
   const gl = clampf(r.gl, 0, 1), gk = 1 - .65 * gl, ln = clampf(r.ln, 0, 1.15);

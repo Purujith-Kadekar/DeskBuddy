@@ -1,7 +1,7 @@
 #include "alarms.h"
 #include <Preferences.h>
 
-static_assert(sizeof(Alarm) == 56, "Alarm layout changed - NVS migration needed");
+static_assert(sizeof(Alarm) == 64, "Alarm layout changed - NVS migration needed");
 
 // previous on-flash layouts (kept so an OTA update never loses data):
 //  v1: 26 bytes, 16-char label, no type          (pre v3.10)
@@ -21,6 +21,17 @@ struct __attribute__((packed)) AlarmV2 {
 };
 static_assert(sizeof(AlarmV2) == 43, "AlarmV2 layout");
 
+// v3: 56 bytes, ids but no from/to window (v3.20 .. v3.21.6)
+struct __attribute__((packed)) AlarmV3 {
+  uint8_t  enabled, kind, hour, minute, weekdays;
+  uint16_t year;
+  uint8_t  month, day, melody, type;
+  char     label[ALARM_LABEL_LEN];
+  char     id[ALARM_ID_LEN];
+};
+static_assert(sizeof(AlarmV3) == 56, "AlarmV3 layout");
+
+#define AL_LAYOUT 4              // current layout version
 #define AL_MAGIC 0xB2
 static Alarm list[MAX_ALARMS];
 static uint8_t nAlarms = 0;
@@ -37,7 +48,7 @@ void alarmsSave() {
   p.begin("buddy", false);
   uint8_t buf[1 + 1 + 1 + MAX_ALARMS * sizeof(Alarm)];
   buf[0] = AL_MAGIC;
-  buf[1] = 3;                 // layout version
+  buf[1] = AL_LAYOUT;         // layout version
   buf[2] = nAlarms;
   memcpy(buf + 3, list, nAlarms * sizeof(Alarm));
   p.putBytes("alarms", buf, 3 + nAlarms * sizeof(Alarm));
@@ -67,16 +78,29 @@ static bool idOk(const char* s) {
 void alarmsBegin() {
   memset(list, 0, sizeof(list));
   nAlarms = 0;
+  bool dirtyMigrate = false;
   Preferences p;
   p.begin("buddy", true);
   size_t len = p.getBytesLength("alarms");
   if (len >= 3 && len <= 3 + MAX_ALARMS * sizeof(Alarm)) {
     static uint8_t buf[3 + MAX_ALARMS * sizeof(Alarm)];
     p.getBytes("alarms", buf, len);
-    if (buf[0] == AL_MAGIC && buf[1] == 3 && buf[2] <= MAX_ALARMS &&
+    if (buf[0] == AL_MAGIC && buf[1] == AL_LAYOUT && buf[2] <= MAX_ALARMS &&
         len >= 3 + (size_t)buf[2] * sizeof(Alarm)) {
       nAlarms = buf[2];
       memcpy(list, buf + 3, nAlarms * sizeof(Alarm));
+    } else if (buf[0] == AL_MAGIC && buf[1] == 3 && buf[2] <= MAX_ALARMS &&
+               len >= 3 + (size_t)buf[2] * sizeof(AlarmV3)) {
+      // migrate v3 -> v4: every entry keeps everything, from/to window stays empty
+      nAlarms = buf[2];
+      for (int i = 0; i < nAlarms; i++) {
+        AlarmV3 o;
+        memcpy(&o, buf + 3 + i * sizeof(AlarmV3), sizeof(o));
+        Alarm& n = list[i];
+        memcpy(&n, &o, sizeof(o));          // identical field order; window bytes stay 0
+      }
+      dirtyMigrate = true;
+      Serial.println("[ALARM] migrated saved alarms to the from/to format");
     } else if (buf[0] == AL_MAGIC && buf[1] == 2 && buf[2] <= MAX_ALARMS &&
                len >= 3 + (size_t)buf[2] * sizeof(AlarmV2)) {
       // migrate v2 -> v3 (keep the entry, give it a fresh local id)
@@ -115,7 +139,7 @@ void alarmsBegin() {
   bool dirty = false;
   for (int i = 0; i < nAlarms; i++)              // any pre-id entry gets one now
     if (!idOk(list[i].id)) { alarmGenId(list[i].id); dirty = true; }
-  if (dirty) alarmsSave();                       // persist the migrated layout
+  if (dirty || dirtyMigrate) alarmsSave();                       // persist the migrated layout
   Serial.printf("[ALARM] loaded %d entries\n", (int)nAlarms);
 }
 
@@ -142,6 +166,27 @@ int alarmAdd(const Alarm& a) {
   nAlarms++;
   alarmsSave();
   return nAlarms - 1;
+}
+
+// Cloud mode (v3.26): the cloud keeps every alarm, the buddy only the next ones. Frees ONE slot:
+// finished and switched-off entries go first, then the enabled one that rings farthest in the future.
+// Local only (no cloud op): the cloud still has it and sends it back when its day comes close.
+bool alarmEvictOne() {
+  if (nAlarms == 0) return false;
+  time_t now = time(nullptr);
+  int best = -1;
+  double bestScore = -1.0;
+  for (int i = 0; i < nAlarms; i++) {
+    time_t nf;
+    double score;
+    if (!alarmNextFire(i, nf)) score = 4e9;            // finished: nothing left to ring
+    else if (!list[i].enabled) score = 3e9;            // switched off
+    else score = (double)(nf - now);                   // seconds until it rings: the farthest goes
+    if (score > bestScore) { bestScore = score; best = i; }
+  }
+  if (best < 0) return false;
+  Serial.printf("[ALARM] list full: '%s' stays in the cloud only\n", list[best].label);
+  return alarmRemove(best);
 }
 
 bool alarmUpdate(int i, const Alarm& a) {
@@ -176,6 +221,15 @@ bool validDate(int y, int m, int d) {
   return d <= max;
 }
 
+static inline uint32_t ymdKey(int y, int m, int d) { return (uint32_t)y * 10000UL + m * 100UL + d; }
+
+bool alarmInWindow(const Alarm& a, int y, int m, int d) {
+  uint32_t k = ymdKey(y, m, d);
+  if (a.fromYear && k < ymdKey(a.fromYear, a.fromMonth, a.fromDay)) return false;
+  if (a.toYear   && k > ymdKey(a.toYear,   a.toMonth,   a.toDay))   return false;
+  return true;
+}
+
 bool alarmTargetTime(const Alarm& a, time_t& out) {
   if (a.kind != AK_ONCE && a.kind != AK_COUNTDOWN) return false;
   if (!validDate(a.year, a.month, a.day)) return false;
@@ -200,10 +254,12 @@ int alarmsCheck(const struct tm& now, int from) {
           return i;
         break;
       case AK_DAILY:
-        return i;
+        if (alarmInWindow(a, now.tm_year + 1900, now.tm_mon + 1, now.tm_mday)) return i;
+        break;
       case AK_WEEKLY: {
         int bit = (now.tm_wday == 0) ? 6 : now.tm_wday - 1; // Mon-first
-        if (a.weekdays & (1 << bit)) return i;
+        if ((a.weekdays & (1 << bit)) &&
+            alarmInWindow(a, now.tm_year + 1900, now.tm_mon + 1, now.tm_mday)) return i;
         break;
       }
     }
@@ -230,23 +286,35 @@ bool alarmNextFire(int i, time_t& out) {
       out = ts;
       return ts >= now - 60;               // false = expired/past
     }
-    case AK_DAILY: {
-      time_t ts = mktime(&t);
-      if (ts <= now) { t.tm_mday += 1; ts = mktime(&t); }
-      out = ts;
-      return true;
-    }
+    case AK_DAILY:
     case AK_WEEKLY: {
-      for (int d = 0; d < 8; d++) {
-        struct tm c = t;
-        c.tm_mday += d;
+      // start looking at the "from" day when it is still in the future,
+      // otherwise today; at most 8 days are needed to find the next hit
+      struct tm base = t;
+      if (a.fromYear) {
+        struct tm f = t;
+        f.tm_year = a.fromYear - 1900; f.tm_mon = a.fromMonth - 1; f.tm_mday = a.fromDay;
+        f.tm_isdst = -1;
+        if (mktime(&f) > now) base = f;
+      }
+      for (int d = 0; d < 9; d++) {
+        struct tm c = base;
+        c.tm_mday += d; c.tm_isdst = -1;
         time_t ts = mktime(&c);
         if (ts <= now) continue;
         struct tm chk; localtime_r(&ts, &chk);
-        int bit = (chk.tm_wday == 0) ? 6 : chk.tm_wday - 1;
-        if (a.weekdays & (1 << bit)) { out = ts; return true; }
+        int y = chk.tm_year + 1900, mo = chk.tm_mon + 1, da = chk.tm_mday;
+        if (a.toYear && ymdKey(y, mo, da) > ymdKey(a.toYear, a.toMonth, a.toDay))
+          return false;                    // the window is over: nothing left to ring
+        if (a.kind == AK_WEEKLY) {
+          int bit = (chk.tm_wday == 0) ? 6 : chk.tm_wday - 1;
+          if (!(a.weekdays & (1 << bit))) continue;
+        }
+        if (!alarmInWindow(a, y, mo, da)) continue;
+        out = ts;
+        return true;
       }
-      return false;                        // no days selected
+      return false;                        // no days selected / window over
     }
   }
   return false;

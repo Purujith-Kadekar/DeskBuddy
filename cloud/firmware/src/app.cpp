@@ -273,7 +273,11 @@ static void ringTimeoutTick(uint32_t now) {
   if (!app.ringing) return;
   uint32_t lim = (app.ringType == AT_REMINDER) ? RING_REMINDER_MS : RING_ALARM_MS;
   if (now - app.ringStart < lim) return;
-  if (app.ringAuto < RING_AUTO_SNOOZES) { app.ringAuto++; stopRinging(true, true); }
+  // Reminders ring ONCE. Auto-snooze made them ring again when nobody
+  // answered, which the user reported as a double ring. Alarms keep the
+  // escalation so an important alarm is not missed.
+  if (app.ringType == AT_REMINDER) { app.ringAuto = 0; stopRinging(false, true); }
+  else if (app.ringAuto < RING_AUTO_SNOOZES) { app.ringAuto++; stopRinging(true, true); }
   else { app.ringAuto = 0; stopRinging(false, true); }
 }
 
@@ -419,9 +423,16 @@ static Expression pickAutoFace() {
     night = (tmv.tm_hour >= QUIET_START_HOUR || tmv.tm_hour < QUIET_END_HOUR);
   }
   if (night && (rand32() & 1)) return (rand32() & 1) ? EX_SLEEPY : EX_SLEEP;
+  // feelings drift, they do not teleport: prefer a face whose valence / arousal is
+  // near the current one (happy -> content -> amused ...), with an occasional surprise
   Expression e = (Expression)m.pool[rand32() % m.poolN];
-  for (int tries = 0; tries < 4 && e == app.face; tries++)
-    e = (Expression)m.pool[rand32() % m.poolN];
+  for (int tries = 0; tries < 10; tries++) {
+    Expression c = (Expression)m.pool[rand32() % m.poolN];
+    if (c == app.face) continue;
+    e = c;
+    int dist = abs((int)EX_VALENCE[c] - (int)EX_VALENCE[app.face]) + abs((int)EX_AROUSAL[c] - (int)EX_AROUSAL[app.face]);
+    if (dist <= 110 || (rand32() % 100) < 10) break;
+  }
   return e;
 }
 
@@ -435,10 +446,20 @@ static void gazeTick(uint8_t flags) {
   else if (flags & F_LOOK_SIDE)  rigLookAt(app.rig, sd * 0.95f, 0.05f);
   else if (flags & F_LOOK_UP)    rigLookAt(app.rig, sd * 0.65f, -0.85f);
   else if (flags & F_AVERT)      rigLookAt(app.rig, -sd * 0.7f, 0.7f);
+  else if (flags & F_LOOK_DOWN)  rigLookAt(app.rig, sd * 0.3f, 0.9f);
   else if (tilt != 0)            rigLookAt(app.rig, (float)tilt, app.rig.lookTY);
   else if (now > app.nextLook) {
     app.nextLook = now + rrange(m.lookMin, m.lookMax);
-    rigLookAt(app.rig, frand(-1.0f, 1.0f) * m.lookAmp, frand(-0.6f, 0.6f) * m.lookAmp);
+    float nx, ny;
+    if (curPack() == PK_HUMAN && (rand32() % 100) < 40) {      // eye contact: people keep coming back to the viewer
+      nx = frand(-0.12f, 0.12f); ny = frand(-0.05f, 0.1f);
+    } else {
+      nx = frand(-1.0f, 1.0f) * m.lookAmp; ny = frand(-0.6f, 0.6f) * m.lookAmp;
+    }
+    // a big glance is usually accompanied by a blink (humans blink when they re-aim their eyes)
+    if (curPack() == PK_HUMAN && fabsf(nx - app.rig.lookTX) + fabsf(ny - app.rig.lookTY) > 0.9f && (rand32() % 100) < 55)
+      app.rig.blinkTarget = 1;
+    rigLookAt(app.rig, nx, ny);
   }
 }
 
@@ -513,7 +534,6 @@ static void textCenter(U8G2& g, int y, const char* s, int cw) {
 
 static void drawFaceScreen(U8G2& g) {
   drawFace(g, app.rig, curPack(), FACE_CY);
-  handsDraw(g, app.handPose, app.rig.t, FACE_CY);   // the third part
 
   PomodoroStatus s = pomoStatus();
   if (s.state != PO_IDLE) {
@@ -1128,25 +1148,10 @@ static void openMenu() {
   sfx(SFX_CLICK);
 }
 
-// The touch gestures are ALSO reported to the host, so the Ventuno Q can
-// compose its own reaction (the flash holds how the buddy reacts, the
-// board decides WHICH expression fits).  It is one line on the same USB
-// port, next to the "[CMD] ..." answers.
-static void reportGesture(TouchGesture g) {
-  const char* name = "none";
-  switch (g) {
-    case TG_TAP:       name = "tap"; break;
-    case TG_DOUBLE:    name = "double"; break;
-    case TG_TRIPLE:    name = "triple"; break;
-    case TG_PET_START: name = "pet-start"; break;
-    case TG_PET_END:   name = "pet-end"; break;
-    default: break;
-  }
-  Serial.printf("[TOUCH] %s\n", name);
-}
-
+// Gesture telemetry to the host was removed by user request (2026-12-07):
+// no Ventuno touch reporting, no Serial writes on gestures. Gestures still
+// drive the buddy's own face/behaviour locally.
 static void onGesture(TouchGesture g, uint32_t now) {
-  reportGesture(g);
   switch (g) {
     case TG_PET_START:
       app.idleSince = now;                                 // interaction: idle clock restarts
@@ -1318,9 +1323,11 @@ void appTick(float dt) {
       || app.appliedVariant != (int)app.faceVariant) {
     facesSetMouthOverride(app.mouthOv);          // the mouth is its own part
     rigSetFaceVariant(app.rig, eff, curPack(), curMood(), app.faceVariant);
-    app.curFlags = faceFlags(eff);
+    app.curFlags = app.rig.flags;                // the flags of the style being drawn (human / classic)
     if (faceChanged) app.sideSign = (rand32() & 1) ? 1 : -1;
     if (faceChanged && !first) rigImpulse(app.rig, -1.3f * M().bounce);
+    // a change of feeling usually comes with a blink (human style)
+    if (faceChanged && !first && curPack() == PK_HUMAN && (rand32() % 100) < 60) app.rig.blinkTarget = 1;
     app.appliedFace = eff; app.appliedPack = (int)curPack(); app.appliedMood = (int)curMood();
     app.appliedVariant = (int)app.faceVariant;
   }

@@ -17,6 +17,7 @@
 #include "audio.h"
 #include "alarms.h"
 #include "tasks.h"
+#include "notes.h"
 #include "clocksync.h"
 #include "sensors.h"
 #include "settings.h"
@@ -96,6 +97,7 @@ void setup() {
   displaySetBrightness(settings.brightness);
 
   alarmsBegin();
+  notesBegin();                          // v3.25: notes live in the cloud; this only mounts the old local store so notes saved by v3.23-3.24 can be moved up once
   tasksBegin();                          // (was never called before v3.9: tasks vanished on every reboot)
   audioBegin(settings.volume);
   sensorsBegin();

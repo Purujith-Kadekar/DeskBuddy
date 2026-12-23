@@ -124,10 +124,21 @@ input[type=range]{width:100%;accent-color:var(--ac2);margin-top:8px}
 .ringbox .c b{font-size:44px;font-variant-numeric:tabular-nums;line-height:1}
 .ringbox .c span{color:var(--mut);font-size:13px;margin-top:6px;text-transform:uppercase;letter-spacing:1px}
 /* modal + ring banner */
-#modal{position:fixed;inset:0;background:rgba(3,5,9,.72);backdrop-filter:blur(6px);display:flex;align-items:flex-end;justify-content:center;z-index:40}
-#modal .card{width:100%;max-width:520px;margin:0;border-radius:24px 24px 0 0;max-height:92vh;overflow:auto;animation:up .22s ease}
+#modal,#tmodal,#nmodal{position:fixed;inset:0;background:rgba(3,5,9,.72);backdrop-filter:blur(6px);display:flex;align-items:flex-end;justify-content:center;z-index:40}
+#modal .card,#tmodal .card,#nmodal .card{width:100%;max-width:520px;margin:0;border-radius:24px 24px 0 0;max-height:92vh;overflow:auto;animation:up .22s ease}
 @keyframes up{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
-@media(min-width:620px){#modal{align-items:center}#modal .card{border-radius:24px}}
+@media(min-width:620px){#modal,#tmodal,#nmodal{align-items:center}#modal .card,#tmodal .card,#nmodal .card{border-radius:24px}}
+textarea{width:100%;margin-top:5px;background:#0c1220;border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--tx);color-scheme:dark;
+font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;resize:vertical;min-height:220px}
+textarea:focus{outline:2px solid rgba(124,196,255,.4);border-color:var(--ac)}
+input[type=search]{width:100%;background:#0c1220;border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--tx);color-scheme:dark}
+.note{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin-bottom:10px;color:var(--tx)}
+.note b{display:block;font-size:15px;margin-bottom:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.note span{display:block;color:var(--mut);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.note small{display:block;color:var(--mut);font-size:11px;margin-top:4px}
+#nView{white-space:pre-wrap;word-break:break-word;font-size:15px;line-height:1.6;max-height:58vh;overflow:auto;background:#0c1220;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:8px 0}
+#nView a{color:var(--ac);text-decoration:underline}
+.win{background:#0c1220;border:1px solid var(--line);border-radius:12px;padding:4px 12px 10px;margin:10px 0}
 #ring{position:fixed;top:0;left:0;right:0;z-index:50;display:flex;gap:12px;align-items:center;padding:12px 18px;
 background:linear-gradient(90deg,#ff5d73,#ff9a5d);color:#1b0a0d;font-weight:650;box-shadow:0 6px 28px rgba(255,93,115,.45)}
 #ring .sp{flex:1}
@@ -237,7 +248,7 @@ background:rgba(124,196,255,.15);color:var(--ac)}
 <section id="tab-alarms" hidden>
   <div class="row" style="margin-bottom:12px"><div><b id="plCount">Planner</b><div style="color:var(--mut);font-size:12px" id="plSub"></div></div>
     <button class="btn" id="alNewT">+ Task</button><button class="btn" id="alNewR">+ Reminder</button><button class="btn pri" id="alNew">+ Alarm</button></div>
-  <div class="seg" id="plView"><button data-v="cal" class="on">Calendar</button><button data-v="list">List</button></div>
+  <div class="seg" id="plView"><button data-v="cal" class="on">Calendar</button><button data-v="list">List</button><button data-v="notes">Notes</button></div>
   <div id="viewCal">
     <div class="card">
       <div class="row" style="align-items:center;margin-bottom:8px">
@@ -259,9 +270,15 @@ background:rgba(124,196,255,.15);color:var(--ac)}
       </div>
     </div>
   </div>
+  <div id="viewNotes" hidden>
+    <div class="row" style="margin-bottom:10px;align-items:center"><input type="search" id="nSearch" placeholder="Search notes…" autocomplete="off"><button class="btn pri" id="nNew" style="flex:none">+ Note</button></div>
+    <div id="nList"></div>
+    <p class="h" style="color:var(--mut);font-size:12px;margin:14px 2px" id="nInfo">Notes live in the cloud (Mnemosyne / Firebase) - the buddy stores none. You can also write them in the web app while the buddy is off. Links become tappable.</p>
+  </div>
   <div id="viewList" hidden>
     <div class="chips" id="alChips"><button class="chip on" data-f="all">All</button><button class="chip" data-f="alarm">Alarms</button><button class="chip" data-f="reminder">Reminders</button><button class="chip" data-f="task">Tasks</button></div>
     <div id="alList"></div>
+    <p class="h" id="alCloudInfo" hidden style="color:var(--mut);font-size:12px;margin:14px 2px"></p>
     <p class="h" style="color:var(--mut);font-size:12px;margin:14px 2px">Alarms ring full-screen. Reminders slide down on the display like a phone notification and keep ringing until you tap your buddy once. Tasks are quiet checklist items — they never ring, they just wait on your calendar.</p>
   </div>
 </section>
@@ -311,8 +328,17 @@ background:rgba(124,196,255,.15);color:var(--ac)}
   <div id="fTimeBox"><label class="f">Time<input type="time" id="fTime" value="07:00"></label></div>
   <div id="fOnce" hidden><label class="f">Date<input type="date" id="fDate"></label></div>
   <div id="fWeekly" hidden><label class="f" style="margin-bottom:0">Days</label><div class="days" id="fDays"></div></div>
+  <div id="fWin" hidden class="win">
+    <div class="row" style="align-items:center;margin:10px 0 0"><label class="sw" style="margin:0"><input type="checkbox" id="fHasFrom"><i></i></label>
+      <span style="font-size:13px;color:var(--mut)">Start on a date</span></div>
+    <div id="fFromBox" hidden><label class="f" style="margin-bottom:0">First day<input type="date" id="fFrom"></label></div>
+    <div class="row" style="align-items:center;margin:12px 0 0"><label class="sw" style="margin:0"><input type="checkbox" id="fHasUntil"><i></i></label>
+      <span style="font-size:13px;color:var(--mut)">Stop after a date</span></div>
+    <div id="fUntilBox" hidden><label class="f" style="margin-bottom:0">Last day<input type="date" id="fUntil"></label></div>
+  </div>
   <div id="fCount" hidden><label class="f">Ring in (minutes)<input type="number" id="fMin" min="1" max="527000" value="10"></label></div>
   <label class="f"><span id="fLabelName">Label</span><input type="text" id="fLabel" maxlength="31" placeholder="Wake up"></label>
+  <label class="f">Notes <span style="opacity:.7">(optional - long text, links; also saved in Notes)</span><textarea id="fNote" rows="4" style="min-height:110px" placeholder="Points to remember, links…"></textarea></label>
   <label class="f">Sound<div class="row"><select id="fMel"></select><button class="btn sm" id="fTest">Preview</button></div></label>
   <div class="row" style="margin-top:14px"><button class="btn" id="fCancel">Cancel</button><button class="btn pri" id="fSave">Save</button></div>
 </div></div>
@@ -329,7 +355,23 @@ background:rgba(124,196,255,.15);color:var(--ac)}
   <div class="row" style="align-items:center;margin:12px 0 0"><label class="sw" style="margin:0"><input type="checkbox" id="tHasTime"><i></i></label>
     <span style="font-size:13px;color:var(--mut)">Has a time of day (just for sorting)</span></div>
   <div id="tTimeBox" hidden><label class="f">Time<input type="time" id="tTime" value="09:00"></label></div>
+  <label class="f">Notes <span style="opacity:.7">(optional - long text, links; also saved in Notes)</span><textarea id="tNote" rows="4" style="min-height:110px" placeholder="Points to remember, links…"></textarea></label>
   <div class="row" style="margin-top:14px"><button class="btn" id="tCancel">Cancel</button><button class="btn pri" id="tSave">Save task</button></div>
+</div></div>
+
+<!-- note viewer / editor -->
+<div id="nmodal" hidden><div class="card">
+  <h2 id="nmTitle">New note</h2>
+  <div id="nReadBox" hidden>
+    <div id="nView"></div>
+    <div class="row" style="margin-top:14px"><button class="btn dng" id="nDel">Delete</button><button class="btn" id="nClose">Close</button><button class="btn pri" id="nEdit">Edit</button></div>
+  </div>
+  <div id="nEditBox">
+    <label class="f">Title<input type="text" id="nTitle" maxlength="63" placeholder="Photosynthesis – revision"></label>
+    <label class="f">Note<textarea id="nBody" maxlength="12000" placeholder="Paste long text, points to remember, links…"></textarea></label>
+    <p class="h" id="nCount" style="margin:0;color:var(--mut);font-size:12px"></p>
+    <div class="row" style="margin-top:14px"><button class="btn" id="nCancel">Cancel</button><button class="btn pri" id="nSave">Save note</button></div>
+  </div>
 </div></div>
 
 <div id="toast"></div>
@@ -381,9 +423,11 @@ const dowOf=(y,m,d)=>new Date(Date.UTC(y,m-1,d)).getUTCDay();   // 0 = Sunday
 const taskKey=t=>dkey(+t.date.slice(0,4),+t.date.slice(5,7),+t.date.slice(8,10));
 const taskEndKey=t=>t.end?dkey(+t.end.slice(0,4),+t.end.slice(5,7),+t.end.slice(8,10)):taskKey(t);
 const taskOnDay=(t,k)=>k>=taskKey(t)&&k<=taskEndKey(t);
+function inWin(a,k){ const f=parseISO(a.from),u=parseISO(a.until);
+  if(f&&k<dkey(f.y,f.m,f.d))return false; if(u&&k>dkey(u.y,u.m,u.d))return false; return true; }
 function alarmFiresOn(a,k){ if(!a.enabled)return false;
-  if(a.kind==='daily')return true;
-  if(a.kind==='weekly'){const js=dowOf(Math.floor(k/10000),Math.floor(k/100)%100,k%100);return !!(a.weekdays&(1<<((js===0)?6:js-1)));}
+  if(a.kind==='daily')return inWin(a,k);
+  if(a.kind==='weekly'){if(!inWin(a,k))return false;const js=dowOf(Math.floor(k/10000),Math.floor(k/100)%100,k%100);return !!(a.weekdays&(1<<((js===0)?6:js-1)));}
   const p=parseISO(a.date);return !!p&&dkey(p.y,p.m,p.d)===k; }
 const tScore=t=>(t.done?2e6:0)+(t.time?(+t.time.slice(0,2))*60+(+t.time.slice(3,5)):1e5);
 function shortDate(s){const p=parseISO(s);return p?p.d+' '+MON[p.m-1]:s;}
@@ -669,9 +713,13 @@ function cloudText(c){
   if(c.state==='syncing')return 'syncing…';
   return 'waiting for Wi-Fi';
 }
+function winText(a){
+  const f=a.from?shortDate(a.from):'',u=a.until?shortDate(a.until):'';
+  return f&&u?' · '+f+' – '+u:f?' · from '+f:u?' · until '+u:'';
+}
 function kindText(a){
-  if(a.kind==='daily')return 'Every day';
-  if(a.kind==='weekly'){const d=[];for(let i=0;i<7;i++)if(a.weekdays&(1<<i))d.push(DAYS[i]);return d.length===7?'Every day':d.join(' ');}
+  if(a.kind==='daily')return 'Every day'+winText(a);
+  if(a.kind==='weekly'){const d=[];for(let i=0;i<7;i++)if(a.weekdays&(1<<i))d.push(DAYS[i]);return (d.length===7?'Every day':d.join(' '))+winText(a);}
   if(a.kind==='once')return a.date;
   return 'Countdown · '+a.date;
 }
@@ -750,6 +798,13 @@ function renderDay(){
 
 /* ---- list view ---- */
 function renderList(){
+  {                                   // the cloud holds everything; the buddy only the next ones
+    const c=ST&&ST.cloud,el=$('alCloudInfo');
+    if(c&&c.state!=='off'&&c.alarmsTotal>=0&&(c.alarmsTotal>ALARMS.length||c.tasksTotal>(TASKS?TASKS.length:0))){
+      el.hidden=false;
+      el.textContent='The cloud holds '+c.alarmsTotal+' alarms/reminders and '+c.tasksTotal+' tasks. The buddy keeps the next ones it needs to ring (so it never runs out of space) and fetches the rest when their day gets close - see all of them in the Mnemosyne web app.';
+    } else el.hidden=true;
+  }
   document.querySelectorAll('#alChips .chip').forEach(c=>c.classList.toggle('on',c.dataset.f===alFilter));
   const L=$('alList');
   // soonest first; switched-off and expired ones go to the bottom
@@ -767,7 +822,7 @@ function renderList(){
       (a.expired?'expired':a.enabled?'rings '+esc(a.in):'off')+'</span></div>'+
       '<label class="sw"><input type="checkbox"'+(a.enabled?' checked':'')+'><i></i></label>'+IB_EDIT+IB_DEL;
     d.querySelector('input').onchange=guard(async ev=>{
-      const body={id:a.id,type:a.type,kind:a.kind,time:a.time,date:a.date,weekdays:a.weekdays,melody:a.melody,label:a.label,enabled:ev.target.checked,minutes:0};
+      const body={id:a.id,type:a.type,kind:a.kind,time:a.time,date:a.date,weekdays:a.weekdays,melody:a.melody,label:a.label,from:a.from||'',until:a.until||'',enabled:ev.target.checked,minutes:0};
       await post('/api/alarm',body);loadPlanner();poll(true);
     });
     d.querySelector('[data-e]').onclick=()=>openForm(a);
@@ -792,10 +847,91 @@ $('alChips').onclick=e=>{const c=e.target.closest('.chip');if(c){alFilter=c.data
 $('plView').onclick=e=>{const b=e.target.closest('button');if(!b)return;
   plView=b.dataset.v;
   document.querySelectorAll('#plView button').forEach(x=>x.classList.toggle('on',x.dataset.v===plView));
-  $('viewCal').hidden=plView!=='cal';$('viewList').hidden=plView!=='list';
+  $('viewCal').hidden=plView!=='cal';$('viewList').hidden=plView!=='list';$('viewNotes').hidden=plView!=='notes';
+  if(plView==='notes')loadNotes();
   renderCal();renderDay();};
 $('calPrev').onclick=()=>{calM--;if(calM<1){calM=12;calY--;}renderCal();};
 $('calNext').onclick=()=>{calM++;if(calM>12){calM=1;calY++;}renderCal();};
+
+
+/* ---------- notes attached to alarms / reminders / tasks ---------- */
+let fNoteHad=false, tNoteHad=false;
+async function getLinkedNote(prefix,id){ try{const j=await api('/api/note?id='+encodeURIComponent(prefix+id));return j.body||'';}catch(e){return '';} }
+async function putLinkedNote(prefix,id,title,text,had){
+  const nid=prefix+id;
+  try{
+    if(text.trim())await post('/api/note',{id:nid,title:(title||'Note').slice(0,63),body:text});
+    else if(had)await api('/api/note?id='+encodeURIComponent(nid),'DELETE');
+  }catch(e){toast('Saved, but the note was not: '+(e.message||e),1);}
+}
+const NOTE_KIND={al:'alarm / reminder',tk:'task'};
+/* ---------- notes (v3.23): long text + links for revision ---------- */
+let NOTES=[], noteId=null, noteSearchT=0, noteTrunc=false;
+function linkify(t){
+  return esc(t).replace(/(https?:\/\/[^\s<]+)/g,m=>{
+    let u=m,tail='';
+    const mm=u.match(/(?:[.,;:!?)\]]|&quot;|&#39;)+$/);
+    if(mm){tail=mm[0];u=u.slice(0,u.length-tail.length);}
+    return '<a href="'+u+'" target="_blank" rel="noopener noreferrer">'+u+'</a>'+tail;
+  });
+}
+function kb(n){return n<1024?n+' B':(n/1024).toFixed(1)+' KB';}
+async function loadNotes(){
+  const q=$('nSearch').value.trim();
+  try{
+    const j=await api('/api/notes'+(q?'?q='+encodeURIComponent(q):''));
+    NOTES=j.notes;
+    $('nInfo').textContent='Notes live in the cloud (Mnemosyne / Firebase) - the buddy stores none. You can also write them in the web app while the buddy is off. '+(q?NOTES.length+' of '+j.count+' notes match.':j.count+' notes.');
+    const L=$('nList');L.innerHTML='';
+    if(!NOTES.length){L.innerHTML='<div class="empty">'+(q?'No note matches “'+esc(q)+'”.':'No notes yet.<br>Tap + Note to save revision text, points or links.')+'</div>';return;}
+    NOTES.forEach(n=>{
+      const b=document.createElement('button');b.className='note';
+      const kind=NOTE_KIND[(n.id||'').slice(0,2)]&&n.id[2]==='-'?NOTE_KIND[n.id.slice(0,2)]:'';
+      b.innerHTML='<b>'+(kind?'<span class="badge r" style="display:inline">'+kind+'</span>':'')+esc(n.title||'Untitled')+'</b><span>'+esc(n.preview||'(empty)')+'</span><small>'+n.size+' characters</small>';
+      b.onclick=guard(()=>openNote(n.id));
+      L.appendChild(b);
+    });
+  }catch(e){toast(e.message||'Could not load the notes',1);}
+}
+function noteMode(edit){
+  $('nReadBox').hidden=edit;$('nEditBox').hidden=!edit;
+}
+function noteCount(){const n=$('nBody').value.length;$('nCount').textContent=n+' / 12000 characters';}
+function newNote(){
+  noteId=null;noteTrunc=false;$('nEdit').hidden=false;$('nmTitle').textContent='New note';
+  $('nTitle').value='';$('nBody').value='';noteCount();noteMode(true);$('nmodal').hidden=false;
+  setTimeout(()=>$('nTitle').focus(),50);
+}
+async function openNote(id){
+  const j=await api('/api/note?id='+encodeURIComponent(id));
+  noteId=j.id;$('nmTitle').textContent=j.title||'Untitled';
+  noteTrunc=!!j.truncated;
+  $('nTitle').value=j.title;$('nBody').value=j.body;noteCount();
+  $('nView').innerHTML=(linkify(j.body)||'<span style="color:var(--mut)">(empty)</span>')+(noteTrunc?'\n\n<span style="color:var(--mut)">… this note is longer than the buddy can show (12000 characters). Open it in the Mnemosyne web app to read and edit all of it.</span>':'');
+  $('nEdit').hidden=noteTrunc;           // never save a cut-off copy over the full note
+  noteMode(false);$('nmodal').hidden=false;
+}
+function closeNote(){$('nmodal').hidden=true;}
+$('nNew').onclick=newNote;
+$('nBody').oninput=noteCount;
+$('nSearch').oninput=()=>{clearTimeout(noteSearchT);noteSearchT=setTimeout(loadNotes,350);};
+$('nClose').onclick=closeNote;
+$('nCancel').onclick=guard(async()=>{if(noteId)await openNote(noteId);else closeNote();});
+$('nmodal').onclick=e=>{if(e.target===$('nmodal'))closeNote();};
+$('nEdit').onclick=()=>{$('nmTitle').textContent='Edit note';noteMode(true);setTimeout(()=>$('nBody').focus(),50);};
+$('nSave').onclick=guard(async()=>{
+  const body={title:$('nTitle').value.trim(),body:$('nBody').value};
+  if(!body.title&&!body.body.trim())throw new Error('Write a title or some text first');
+  if(!body.title)body.title=body.body.trim().split('\n')[0].slice(0,40);
+  if(noteId)body.id=noteId;
+  const r=await post('/api/note',body);
+  toast('Note saved');await loadNotes();await openNote(r.id);
+});
+$('nDel').onclick=guard(async()=>{
+  if(!noteId||!confirm('Delete this note?'))return;
+  await api('/api/note?id='+encodeURIComponent(noteId),'DELETE');
+  closeNote();toast('Note deleted');loadNotes();
+});
 
 /* ---- task editor ---- */
 function syncTaskForm(){
@@ -815,6 +951,8 @@ function openTask(t,presetDate){
   $('tHasTime').checked=!!(t&&t.time);
   $('tTime').value=(t&&t.time)?t.time:'09:00';
   syncTaskForm();
+  $('tNote').value='';tNoteHad=false;
+  if(t){const tid=t.id;getLinkedNote('tk-',tid).then(tx=>{if(tEditing===tid&&!$('tNote').value){$('tNote').value=tx;tNoteHad=!!tx;}});}
   $('tmodal').hidden=false;
   setTimeout(()=>{$('tName').focus();$('tName').select();},60);
 }
@@ -835,7 +973,8 @@ $('tSave').onclick=guard(async()=>{
     body.end=end;
   }
   if($('tHasTime').checked)body.time=$('tTime').value||'09:00';
-  await post('/api/tasks',body);
+  const r=await post('/api/tasks',body);
+  await putLinkedNote('tk-',r.id,title,$('tNote').value,tNoteHad);
   $('tmodal').hidden=true;toast('Task saved');await loadPlanner();poll(true);
 });
 $('alNewT').onclick=()=>openTask(null,selDate||undefined);
@@ -847,6 +986,7 @@ function setKind(k){
   fKind=k;
   document.querySelectorAll('#fKind button').forEach(b=>b.classList.toggle('on',b.dataset.k===k));
   $('fOnce').hidden=k!=='once';$('fWeekly').hidden=k!=='weekly';$('fCount').hidden=k!=='countdown';
+  $('fWin').hidden=!(k==='daily'||k==='weekly');
   $('fTimeBox').hidden=k==='countdown';
 }
 function fillTones(sel){
@@ -877,14 +1017,22 @@ function openForm(a,newType,presetDate){
   $('fLabel').value=a?a.label:'';
   $('fMin').value=10;
   fDays=a&&a.kind==='weekly'?a.weekdays:127;
+  const inWindowKind=a&&(a.kind==='daily'||a.kind==='weekly');
+  $('fHasFrom').checked=!!(inWindowKind&&a.from);$('fFrom').value=(inWindowKind&&a.from)?a.from:(presetDate||today);
+  $('fHasUntil').checked=!!(inWindowKind&&a.until);$('fUntil').value=(inWindowKind&&a.until)?a.until:(presetDate||today);
+  $('fFromBox').hidden=!$('fHasFrom').checked;$('fUntilBox').hidden=!$('fHasUntil').checked;
   setType(t,a?a.melody:undefined);
   setKind(a?a.kind:(t==='reminder'?'once':'daily'));drawDays();
+  $('fNote').value='';fNoteHad=false;
+  if(a){const aid=a.id;getLinkedNote('al-',aid).then(tx=>{if(editing===aid&&!$('fNote').value){$('fNote').value=tx;fNoteHad=!!tx;}});}
   $('modal').hidden=false;
 }
 function closeForm(){$('modal').hidden=true;}
 $('alNew').onclick=()=>openForm(null,'alarm');
 $('alNewR').onclick=()=>openForm(null,'reminder');
 $('fCancel').onclick=closeForm;
+$('fHasFrom').onchange=()=>{$('fFromBox').hidden=!$('fHasFrom').checked;};
+$('fHasUntil').onchange=()=>{$('fUntilBox').hidden=!$('fHasUntil').checked;};
 $('modal').onclick=e=>{if(e.target===$('modal'))closeForm();};
 $('fKind').onclick=e=>{const b=e.target.closest('button');if(b)setKind(b.dataset.k);};
 $('fType').onclick=e=>{const b=e.target.closest('button');if(b)setType(b.dataset.t);};
@@ -897,8 +1045,17 @@ $('fSave').onclick=guard(async()=>{
   if(editing!==null)body.id=editing;
   if(fKind==='once'){body.date=$('fDate').value;if(!body.date)throw new Error('Pick a date');}
   if(fKind==='weekly'){body.weekdays=fDays;if(!fDays)throw new Error('Pick at least one day');}
+  if(fKind==='daily'||fKind==='weekly'){
+    body.from=$('fHasFrom').checked?$('fFrom').value:'';
+    body.until=$('fHasUntil').checked?$('fUntil').value:'';
+    if($('fHasFrom').checked&&!body.from)throw new Error('Pick the first day');
+    if($('fHasUntil').checked&&!body.until)throw new Error('Pick the last day');
+    if(body.from&&body.until&&body.until<body.from)throw new Error('The last day is before the first day');
+  }
   if(fKind==='countdown'){body.minutes=+$('fMin').value;if(!(body.minutes>=1))throw new Error('Enter minutes (1 or more)');}
-  await post('/api/alarm',body);closeForm();toast(fType==='reminder'?'Reminder saved':'Alarm saved');loadPlanner();poll(true);
+  const r=await post('/api/alarm',body);
+  await putLinkedNote('al-',r.id,body.label||(fType==='reminder'?'Reminder':'Alarm'),$('fNote').value,fNoteHad);
+  closeForm();toast(fType==='reminder'?'Reminder saved':'Alarm saved');loadPlanner();poll(true);
 });
 
 /* ---------- settings ---------- */

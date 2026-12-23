@@ -44,6 +44,7 @@ int   tasksCount();
 int   tasksCapacity();
 Task  taskGet(int i);                  // zeroed Task on bad idx
 int   taskAdd(const Task& t);          // idx or -1 (full)
+bool  taskEvictOne();                  // cloud mode: free a slot (done / oldest first, else the farthest away) - local only
 bool  taskUpdate(int i, const Task& t);
 bool  taskRemove(int i);
 int   taskFind(const char* id);        // idx of the task with this id, -1 if absent

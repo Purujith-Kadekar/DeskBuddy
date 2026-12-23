@@ -55,8 +55,15 @@ uint32_t   cloudLastOkMs();           // millis() of the last successful exchang
 uint32_t   cloudRev();                // revision we are standing on
 int        cloudQueuedOps();          // ops waiting to be pushed
 void      cloudRequestSync();         // poll again at the next tick (after edits)
+int       cloudTotalAlarms();         // how many alarms the CLOUD holds (-1 unknown): the buddy keeps only the next few
+int       cloudTotalTasks();
 
 // queue ops for changes made on the device (one POST carries them all)
+// notes live in the cloud only (v3.25): the web server forwards note requests through this
+bool cloudNotesConfigured();
+int  cloudNotesRequest(const char* method, const String& query, const String* body, String& out);
+void cloudNotesMigrateTick();     // main loop: moves notes still stored on the buddy up, once
+
 void cloudQueueAlarmPut(const Alarm& a);
 void cloudQueueTaskPut(const Task& t);
 void cloudQueueAlarmDel(const char* id);

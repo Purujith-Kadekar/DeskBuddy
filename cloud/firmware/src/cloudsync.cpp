@@ -26,14 +26,17 @@
 #include "jsonutil.h"
 #include "alarms.h"
 #include "tasks.h"
+#include "notes.h"
 #include "app.h"
 #include "audio.h"
 #include "ota.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <Preferences.h>
 #include <WiFiClientSecure.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/semphr.h>
 
 // ---------------- shared state ----------------
 
@@ -42,6 +45,10 @@ static volatile uint32_t lastOk = 0;
 static volatile uint32_t rev = 0;
 static volatile bool syncFlag = false;       // "poll again now"
 static bool seeded = false;                  // local data uploaded once
+// the window state (v3.26) is used by stageReply() below, so it is declared up here
+static int winKey = 0;                      // winStamp() the lists were last windowed for
+static int totalAlarms = -1, totalTasks = -1;
+static int winStamp();
 
 #define OP_QUEUE_MAX 12
 #define OP_MAX_LEN   300
@@ -103,15 +110,21 @@ static void alarmToJson(const Alarm& a, String& s) {
   if (a.kind == AK_ONCE || a.kind == AK_COUNTDOWN)
     snprintf(date, sizeof(date), "%04u-%02u-%02u",
              (unsigned)a.year, (unsigned)a.month, (unsigned)a.day);
-  char b[220];
+  char from[16] = "", until[16] = "";           // v3.23: optional active window
+  if (a.fromYear) snprintf(from, sizeof(from), "%04u-%02u-%02u",
+                           (unsigned)a.fromYear, (unsigned)a.fromMonth, (unsigned)a.fromDay);
+  if (a.toYear)   snprintf(until, sizeof(until), "%04u-%02u-%02u",
+                           (unsigned)a.toYear, (unsigned)a.toMonth, (unsigned)a.toDay);
+  char b[280];
   snprintf(b, sizeof(b),
     "{\"id\":\"%s\",\"enabled\":%s,\"type\":\"%s\",\"kind\":\"%s\",\"time\":\"%02u:%02u\","
-    "\"date\":\"%s\",\"weekdays\":%u,\"melody\":%u,\"label\":\"%s\"}",
+    "\"date\":\"%s\",\"weekdays\":%u,\"melody\":%u,\"label\":\"%s\","
+    "\"from\":\"%s\",\"until\":\"%s\"}",
     a.id, a.enabled ? "true" : "false", a.type == AT_REMINDER ? "reminder" : "alarm",
     a.kind == AK_ONCE ? "once" : a.kind == AK_DAILY ? "daily"
     : a.kind == AK_WEEKLY ? "weekly" : "countdown",
     (unsigned)a.hour, (unsigned)a.minute, date,
-    (unsigned)a.weekdays, (unsigned)a.melody, a.label);
+    (unsigned)a.weekdays, (unsigned)a.melody, a.label, from, until);
   s += b;
 }
 
@@ -166,13 +179,10 @@ static bool arrayText(const String& body, const char* key, String& out) {
   return true;
 }
 
-// walks one  "key":value  pair starting at pos (both in/out).
-// The value is either a quoted string (returned without the quotes) or a bare
-// token - true / false / null / a number - returned as its text. The server
-// sends "enabled":true, "weekdays":0, "melody":7, "done":false UNQUOTED, so a
-// walker that only understood quoted values stopped after the first field and
-// every cloud entry was dropped.
+// walks one  "key":"value"  pair starting at pos (both in/out)
 static bool nextPair(const String& s, int& pos, String& key, String& val) {
+  // the object text handed in starts with '{' (it is skipped here); before v3.24 that
+  // made every cloud alarm / task fail to parse
   while (pos < (int)s.length() && (s[pos] == ',' || s[pos] == ' ' || s[pos] == '{')) pos++;
   if (pos >= (int)s.length()) return false;
   key = ""; val = "";
@@ -185,17 +195,20 @@ static bool nextPair(const String& s, int& pos, String& key, String& val) {
   pos++;
   while (pos < (int)s.length() && s[pos] == ' ') pos++;
   if (pos >= (int)s.length()) return false;
-  if (s[pos] == '"') {                                   // quoted string
-    e = ++pos;
-    while (e < (int)s.length() && s[e] != '"') { if (s[e] == '\\') e++; e++; }
+  if (s[pos] != '"') {
+    // numbers, true / false, null (the server sends "enabled":true, "weekdays":0,
+    // "done":false ...). Before v3.24 only string values were understood, so every
+    // alarm / task coming from the cloud failed to parse and was dropped.
+    e = pos;
+    while (e < (int)s.length() && s[e] != ',' && s[e] != '}' && s[e] != ' ') e++;
     val = s.substring(pos, e);
-    pos = e + 1;
+    pos = e;
     return true;
   }
-  e = pos;                                               // bare token: up to , } ] or space
-  while (e < (int)s.length() && s[e] != ',' && s[e] != '}' && s[e] != ']' && s[e] != ' ') e++;
+  e = ++pos;
+  while (e < (int)s.length() && s[e] != '"') { if (s[e] == '\\') e++; e++; }
   val = s.substring(pos, e);
-  pos = e;
+  pos = e + 1;
   return true;
 }
 
@@ -203,7 +216,7 @@ static bool nextPair(const String& s, int& pos, String& key, String& val) {
 // device web API (bad entries are dropped by the caller).
 static bool parseAlarmObj(const String& o, Alarm& a) {
   memset(&a, 0, sizeof(a));
-  String id, kind, type, timeStr, date, label;
+  String id, kind, type, timeStr, date, label, fromS, untilS;
   long enabled = 1, melody = 0, weekdays = 0;
   int pos = 0; String k, v;
   while (nextPair(o, pos, k, v)) {
@@ -213,6 +226,8 @@ static bool parseAlarmObj(const String& o, Alarm& a) {
     else if (k == "time")     timeStr = v;
     else if (k == "date")     date = v;
     else if (k == "label")    label = v;
+    else if (k == "from")     fromS = v;
+    else if (k == "until")    untilS = v;
     else if (k == "enabled")  enabled = (v == "true") ? 1 : 0;
     else if (k == "melody")   melody = v.toInt();
     else if (k == "weekdays") weekdays = v.toInt();
@@ -241,6 +256,18 @@ static bool parseAlarmObj(const String& o, Alarm& a) {
     a.year = y; a.month = mo; a.day = da;
   }
   if (a.kind == AK_WEEKLY && a.weekdays == 0) return false;
+  if (a.kind == AK_DAILY || a.kind == AK_WEEKLY) {       // optional window (v3.23)
+    uint16_t y; uint8_t mo, da;
+    if (fromS.length() >= 10 && parseDateStr(fromS, y, mo, da) && validDate(y, mo, da)) {
+      a.fromYear = y; a.fromMonth = mo; a.fromDay = da;
+    }
+    if (untilS.length() >= 10 && parseDateStr(untilS, y, mo, da) && validDate(y, mo, da)) {
+      a.toYear = y; a.toMonth = mo; a.toDay = da;
+    }
+    if (a.fromYear && a.toYear &&
+        ((uint32_t)a.toYear * 10000UL + a.toMonth * 100UL + a.toDay) <
+        ((uint32_t)a.fromYear * 10000UL + a.fromMonth * 100UL + a.fromDay)) return false;
+  }
   return true;
 }
 
@@ -340,7 +367,13 @@ static bool stageReply(const String& body) {
     if (!arrayObjAt(tt, i, o)) break;
     if (parseTaskObj(o, newTasks[nt])) nt++;
   }
+  // never replace the device's lists with NOTHING when the server sent entries we could
+  // not read at all (that would silently wipe every alarm / task on the buddy)
+  if ((arrayCount(at) > 0 && na == 0) || (arrayCount(tt) > 0 && nt == 0)) return false;
   newAlarmN = na; newTaskN = nt; newRev = (uint32_t)r;
+  winKey = winStamp();
+  { int p = body.indexOf("\"totalAlarms\":"); if (p >= 0) totalAlarms = body.substring(p + 14).toInt();
+    p = body.indexOf("\"totalTasks\":");  if (p >= 0) totalTasks  = body.substring(p + 13).toInt(); }
   applyRequest = true;                          // main loop swaps it in
   return true;
 }
@@ -352,8 +385,40 @@ static void addAuth(HTTPClient& http) {
     http.addHeader("X-Api-Key", CLOUD_API_KEY);   // must match SYNC_API_KEY in Vercel
 }
 
+// ---------------- the window (v3.26) ----------------
+// The cloud keeps hundreds of alarms / tasks; the buddy has 32 slots of flash. It therefore asks for
+// "the next CLOUD_WIN entries" together with its local date, and the cloud sends only those. Anything
+// farther away stays in the cloud and comes down when its day gets close: the buddy re-asks every 6 hours.
+#define CLOUD_WIN 30
+// today's local date as YYYYMMDD (0 while the clock is not set); iso gets "YYYY-MM-DD"
+static int todayKey(char* iso) {
+  time_t t = time(nullptr);
+  if (t < 1700000000) { if (iso) iso[0] = 0; return 0; }
+  struct tm tm;
+  localtime_r(&t, &tm);
+  if (iso) snprintf(iso, 11, "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+  return (tm.tm_year + 1900) * 10000 + (tm.tm_mon + 1) * 100 + tm.tm_mday;
+}
+// changes every 6 hours: the window is re-requested then even if nothing was edited, so alarms that
+// were too far away to hold come down in time (and ones that already rang make room)
+static int winStamp() {
+  time_t t = time(nullptr);
+  if (t < 1700000000) return 0;
+  struct tm tm;
+  localtime_r(&t, &tm);
+  return ((tm.tm_year + 1900) * 10000 + (tm.tm_mon + 1) * 100 + tm.tm_mday) * 4 + tm.tm_hour / 6;
+}
+int cloudTotalAlarms() { return totalAlarms; }
+int cloudTotalTasks()  { return totalTasks; }
+
 static bool cloudGet() {
-  String url = String(CLOUD_BASE_URL) + "/api/sync?dev=deskbuddy&rev=" + String((unsigned)rev);
+  char iso[11];
+  int tk = todayKey(iso);
+  // a new local day: ask for the whole window again even if the revision did not change
+  int stamp = winStamp();
+  long askRev = (stamp && winKey != stamp) ? -1L : (long)rev;
+  String url = String(CLOUD_BASE_URL) + "/api/sync?dev=deskbuddy&rev=" + String(askRev) + "&win=" + String(CLOUD_WIN);
+  if (tk) url += String("&today=") + iso;
   WiFiClientSecure client;
   client.setInsecure();                       // same policy as the weather client
   HTTPClient http;
@@ -388,7 +453,11 @@ static bool cloudPush() {
   portEXIT_CRITICAL(&syncMux);
   if (n == 0) return true;
 
-  String body = "{\"dev\":\"deskbuddy\",\"baseRev\":" + String((unsigned)rev) + ",\"ops\":[";
+  char iso[11];
+  int tk = todayKey(iso);
+  String body = "{\"dev\":\"deskbuddy\",\"baseRev\":" + String((unsigned)rev) + ",\"win\":" + String(CLOUD_WIN);
+  if (tk) body += String(",\"today\":\"") + iso + "\"";
+  body += ",\"ops\":[";
   for (int i = 0; i < n; i++) {
     if (i) body += ",";
     body += batch[i];
@@ -431,6 +500,24 @@ static bool cloudPush() {
 
 // first contact: if the cloud document is empty and we have local data,
 // upload ours (one POST, one op per entry) so nothing is lost
+// ---------------- the ONE-TIME upload (v3.27) ----------------
+// The first time this firmware talks to the cloud it offers EVERYTHING the buddy holds (alarms, reminders,
+// tasks) as "add" operations: an entry the cloud does not have is added, an entry the cloud already has is
+// left exactly as the cloud has it (never overwritten). Only when the cloud has confirmed this does the
+// buddy start its normal cloud mode (a window of the next 30, pulled from the cloud, which replaces the
+// local lists). Until then the buddy's own lists are never touched. Notes follow the same rule (see
+// cloudNotesMigrateTick: a note is deleted from the buddy only after the cloud said OK).
+static bool migLoad() {
+  Preferences p;
+  bool v = false;
+  if (p.begin("buddy", true)) { v = p.getBool("cmig3", false); p.end(); }
+  return v;
+}
+static void migSave() {
+  Preferences p;
+  if (p.begin("buddy", false)) { p.putBool("cmig3", true); p.end(); }
+}
+
 static bool cloudSeedIfNeeded() {
   WiFiClientSecure client;
   client.setInsecure();
@@ -438,45 +525,74 @@ static bool cloudSeedIfNeeded() {
   http.useHTTP10(true);
   http.setConnectTimeout(7000);
   http.setTimeout(12000);
-  if (!http.begin(client, String(CLOUD_BASE_URL) + "/api/sync?dev=deskbuddy&rev=0")) return false;
+  if (!http.begin(client, String(CLOUD_BASE_URL) + "/api/sync?dev=deskbuddy&rev=0&win=" + String(CLOUD_WIN))) return false;
   addAuth(http);
   int code = http.GET();
   if (code != 200) { http.end(); return false; }
   String body = http.getString();
   http.end();
   long r = 0;
-  if (!jInt(body, "rev", r)) return false;
+  if (!jInt(body, "rev", r)) return false;               // the cloud answered nonsense: change nothing
   String at, tt;
   bool cloudHas = arrayText(body, "alarms", at) && arrayText(body, "tasks", tt) &&
                   (arrayCount(at) > 0 || arrayCount(tt) > 0);
-  if (cloudHas || r > 0) { seeded = true; syncFlag = true; return true; }
-  if (alarmsCount() == 0 && tasksCount() == 0) { seeded = true; return true; }
 
+  bool migrated = migLoad();
+  if (migrated) {
+    if (cloudHas || r > 0) { seeded = true; syncFlag = true; return true; }
+    if (alarmsCount() == 0 && tasksCount() == 0) { seeded = true; return true; }
+  }
+
+  // offer everything the buddy has (finished alarms are not worth keeping)
   String ops = "";
+  int n = 0;
   for (int i = 0; i < alarmsCount(); i++) {
+    time_t nf;
+    if (!alarmNextFire(i, nf)) continue;                 // can never ring again
     if (ops.length()) ops += ",";
     String j;
     alarmToJson(alarmGet(i), j);
-    ops += "{\"op\":\"alarm.put\",\"id\":\"" + String(alarmGet(i).id) + "\",\"alarm\":" + j + "}";
+    ops += "{\"op\":\"alarm.add\",\"id\":\"" + String(alarmGet(i).id) + "\",\"alarm\":" + j + "}";
+    n++;
   }
   for (int i = 0; i < tasksCount(); i++) {
     if (ops.length()) ops += ",";
     String j;
     taskToJson(taskGet(i), j);
-    ops += "{\"op\":\"task.put\",\"id\":\"" + String(taskGet(i).id) + "\",\"task\":" + j + "}";
+    ops += "{\"op\":\"task.add\",\"id\":\"" + String(taskGet(i).id) + "\",\"task\":" + j + "}";
+    n++;
   }
+  if (n == 0) { migSave(); seeded = true; syncFlag = true; return true; }
+
   String seedBody = "{\"dev\":\"deskbuddy\",\"baseRev\":0,\"ops\":[" + ops + "]}";
   if (!http.begin(client, String(CLOUD_BASE_URL) + "/api/sync")) return false;
   addAuth(http);
   http.addHeader("Content-Type", "application/json");
   code = http.POST(seedBody);
+  String reply = (code > 0) ? http.getString() : String("");
   http.end();
-  if (code != 200) return false;
+  // the cloud must say OK *and* that it understands "add" (an older web app would silently ignore the
+  // operations - then nothing is uploaded and we must NOT carry on to cloud mode)
+  if (code != 200 || reply.indexOf("\"ok\":true") < 0 || reply.indexOf("\"caps\":\"add\"") < 0) {
+    Serial.printf("[CLOUD] first-boot upload not confirmed (HTTP %d) - the buddy keeps its own lists; update the web app (v1.5.3+) and check the key\n", code);
+    return false;
+  }
+  migSave();
   seeded = true;
-  syncFlag = true;                       // fetch the assigned rev + echo state
-  Serial.println("[CLOUD] seeded the empty cloud doc with local planner data");
+  syncFlag = true;                       // now fetch the cloud's window
+  Serial.printf("[CLOUD] first-boot upload done: %d entries offered, the cloud keeps what it already had\n", n);
   return true;
 }
+
+// ---------------- one TLS connection at a time ----------------
+// The planner sync task and the notes requests (made from the web server) share the
+// radio and the heap: two TLS sessions at once could run the C3 out of memory.
+static SemaphoreHandle_t netMux = nullptr;
+static bool netLock(TickType_t wait) {
+  if (!netMux) netMux = xSemaphoreCreateMutex();
+  return xSemaphoreTake(netMux, wait) == pdTRUE;
+}
+static void netUnlock() { if (netMux) xSemaphoreGive(netMux); }
 
 // ---------------- background task ----------------
 
@@ -501,9 +617,11 @@ static void cloudTask(void*) {
     lastTry = now ? now : 1;
     bool ok;
 
+    netLock(portMAX_DELAY);                 // one TLS connection at a time (the C3 has little RAM)
     if (!seeded)              ok = cloudSeedIfNeeded();
     else if (opCount > 0)     ok = cloudPush();
     else                      ok = cloudGet();
+    netUnlock();
 
     backoff = !ok;
     if (ok) {
@@ -512,6 +630,102 @@ static void cloudTask(void*) {
     }
     state = (opCount > 0) ? CL_PENDING : (ok ? CL_SYNC : CL_ERROR);
   }
+}
+
+
+// ---------------- notes: they live ONLY in the cloud (v3.25) ----------------
+// Mnemosyne keeps every note as its own Firestore document behind /api/notes. The buddy
+// stores nothing: the web page on the buddy asks the buddy, the buddy asks the cloud.
+// (Notes the buddy still holds from older versions are moved up once, see below.)
+static void cloudJsonEscape(String& out, const String& in) {
+  for (size_t i = 0; i < in.length(); i++) {
+    unsigned char c = (unsigned char)in[i];
+    switch (c) {
+      case '"':  out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n";  break;
+      case '\r': out += "\\r";  break;
+      case '\t': out += "\\t";  break;
+      default:
+        if (c < 32) { char b[8]; snprintf(b, sizeof(b), "\\u%04x", c); out += b; }
+        else out += (char)c;
+    }
+  }
+}
+
+bool cloudNotesConfigured() { return strlen(CLOUD_BASE_URL) > 0; }
+
+#define NOTES_MAX_REPLY 60000      // bigger than this would not fit next to a TLS session
+
+// returns the HTTP status (200, 404 ...) or: -10 no cloud configured, -11 no WiFi,
+// -12 busy, -13 reply too big, -1 transport error. The reply body is left in `out`.
+int cloudNotesRequest(const char* method, const String& query, const String* body, String& out) {
+  out = "";
+  if (!cloudNotesConfigured()) return -10;
+  if (WiFi.status() != WL_CONNECTED) return -11;
+  if (!netLock(pdMS_TO_TICKS(20000))) return -12;
+  int code = -1;
+  {
+    WiFiClientSecure client;
+    client.setInsecure();
+    HTTPClient http;
+    http.useHTTP10(true);
+    http.setConnectTimeout(7000);
+    http.setTimeout(15000);
+    if (http.begin(client, String(CLOUD_BASE_URL) + "/api/notes" + query)) {
+      addAuth(http);
+      if (body) {
+        http.addHeader("Content-Type", "application/json");
+        code = http.sendRequest(method, (uint8_t*)body->c_str(), body->length());
+      } else {
+        code = http.sendRequest(method);
+      }
+      if (code > 0) {
+        int len = http.getSize();
+        if (len > NOTES_MAX_REPLY) code = -13;
+        else {
+          out = http.getString();
+          if ((int)out.length() > NOTES_MAX_REPLY) { out = ""; code = -13; }
+        }
+      }
+      http.end();
+    }
+  }
+  netUnlock();
+  return code;
+}
+
+// ---- one-time move of notes saved on the buddy by v3.23 .. v3.24 into the cloud ----
+// every local note is posted, and only deleted from the flash once the cloud said OK.
+void cloudNotesMigrateTick() {
+  static uint8_t st = 0;                 // 0 = not looked yet, 1 = working, 2 = nothing (more) to move
+  static uint32_t next = 0;
+  if (st == 2 || !notesReady() || !cloudNotesConfigured()) return;
+  if (WiFi.status() != WL_CONNECTED || ota_busy) return;
+  uint32_t now = millis();
+  if ((int32_t)(now - next) < 0) return;
+  if (now < 20000) return;               // let the first planner sync go first
+  next = now + 8000;
+  if (st == 0) {
+    if (notesCount() == 0) { st = 2; return; }
+    st = 1;
+  }
+  static NoteMeta m[1];
+  if (notesList(m, 1, "") < 1) { st = 2; Serial.println("[NOTES] all local notes are in the cloud now"); return; }
+  String title, body;
+  if (!noteRead(m[0].id, title, body)) { noteRemove(m[0].id); return; }
+  bool linked = (strncmp(m[0].id, "al-", 3) == 0) || (strncmp(m[0].id, "tk-", 3) == 0);
+  String payload = "{";
+  if (linked) { payload += "\"id\":\""; cloudJsonEscape(payload, String(m[0].id)); payload += "\","; }
+  payload += "\"title\":\""; cloudJsonEscape(payload, title);
+  payload += "\",\"body\":\""; cloudJsonEscape(payload, body);
+  payload += "\"}";
+  String reply;
+  int code = cloudNotesRequest("POST", "", &payload, reply);
+  Serial.printf("[NOTES] move %s to the cloud: %d\n", m[0].id, code);
+  if (code >= 200 && code < 300) noteRemove(m[0].id);
+  else if (code == 400) { next = now + 600000UL; }       // the cloud refuses it: do not hammer
+  else next = now + 60000UL;
 }
 
 // ---------------- public API ----------------
@@ -546,6 +760,7 @@ void cloudRequestSync() { if (state != CL_OFF) syncFlag = true; }
 // but the dismiss step re-reads by index, so a mid-ring swap could disable
 // the wrong entry; retrying afterwards is simpler and always correct).
 void cloudTick() {
+  cloudNotesMigrateTick();
   if (!applyRequest) return;
   static Alarm A[MAX_ALARMS];
   static Task  T[MAX_TASKS];
@@ -556,6 +771,18 @@ void cloudTick() {
   na = newAlarmN; nt = newTaskN; r = newRev;
   portEXIT_CRITICAL(&syncMux);
   if (appRingingExternally()) return;         // keep staged: try again next pass
+  // v3.23: if the cloud copy of an alarm carries no from/until window (an older
+  // server that does not store those two fields), keep the window the device has
+  for (int i = 0; i < na; i++) {
+    if (A[i].fromYear || A[i].toYear) continue;
+    int li = alarmFind(A[i].id);
+    if (li < 0) continue;
+    Alarm loc = alarmGet(li);
+    if (loc.kind == A[i].kind && (loc.fromYear || loc.toYear)) {
+      A[i].fromYear = loc.fromYear; A[i].fromMonth = loc.fromMonth; A[i].fromDay = loc.fromDay;
+      A[i].toYear = loc.toYear;     A[i].toMonth = loc.toMonth;     A[i].toDay = loc.toDay;
+    }
+  }
   portENTER_CRITICAL(&syncMux);
   applyRequest = false;                       // drain AFTER the copy was taken
   portEXIT_CRITICAL(&syncMux);

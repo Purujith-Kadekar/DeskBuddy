@@ -32,7 +32,7 @@
 #define MDNS_HOST           "deskbuddy"   // http://deskbuddy.local
 
 // ---------------- identity ----------------
-#define BUDDY_VERSION       "3.21"
+#define BUDDY_VERSION       "3.27.0"
 #define BUDDY_NAME_DEF      "Buddy"
 
 // ---------------- time ----------------
